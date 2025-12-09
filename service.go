@@ -240,6 +240,27 @@ func New(i Interface, c *Config) (Service, error) {
 //   - OnFailureResetPeriod    int ( 10 )            - Reset period for errors, seconds.
 //
 //nolint:lll
+//   - PIDFile       string () [/run/prog.pid] - Location of the PID file.
+//   - LogOutput     bool   (false)            - Redirect StdErr & StandardOutPath to files.
+//   - Restart       string (always)           - How shall service be restarted.
+//   - SuccessExitStatus string ()             - The list of exit status that shall be considered as successful,
+//     in addition to the default ones.
+//   - LogDirectory string(/var/log)           - The path to the log files directory
+//
+// * Linux (systemd)
+//   - LimitNOFILE   int    (-1)               - Maximum open files (ulimit -n)
+//     (https://serverfault.com/questions/628610/increasing-nproc-for-processes-launched-by-systemd-on-centos-7)
+//
+// * Windows
+//   - DelayedAutoStart        bool (false)                - After booting, start this service after some delay.
+//   - Password                string ()                   - Password to use when interfacing with the system service manager.
+//   - Interactive             bool (false)                - The service can interact with the desktop. (more information https://docs.microsoft.com/en-us/windows/win32/services/interactive-services)
+//   - DelayedAutoStart        bool (false)                - After booting start this service after some delay.
+//   - StartType               string ("automatic")        - Start service type. (automatic | manual | disabled)
+//   - OnFailure               string ("restart" )         - Action to perform on service failure. (restart | reboot | noaction)
+//   - OnFailureDelayDuration  string ( "1s" )             - Delay before restarting the service, time.Duration string.
+//   - OnFailureResetPeriod    int ( 10 )                  - Reset period for errors, seconds.
+//   - ExtraControls           ControlsHandler (nil, nil)  - Handle controls other than Stop and Shutdown.
 type KeyValue map[string]interface{}
 
 // bool returns the value of the given name, assuming the value is a boolean.
