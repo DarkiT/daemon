@@ -5,7 +5,6 @@
 package service
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"os"
@@ -19,34 +18,44 @@ import (
 	"text/template"
 )
 
+// 可替换的系统探测钩子，便于测试时注入伪造文件与命令。
+var (
+	systemdRunPath  = "/run/systemd/system" //nolint:gochecknoglobals
+	procOneCommPath = "/proc/1/comm"        //nolint:gochecknoglobals
+	statFile        = os.Stat               //nolint:gochecknoglobals
+	readFile        = os.ReadFile           //nolint:gochecknoglobals
+	lookPath        = exec.LookPath         //nolint:gochecknoglobals
+)
+
 const defaultEnvDir = "/etc/sysconfig"
 
 func isSystemd() bool {
-	if _, err := exec.LookPath("rpm-ostree"); err == nil {
-		return true
-	}
-	if _, err := os.Stat("/run/systemd/system"); err == nil {
-		return true
-	}
-	if _, err := exec.LookPath("systemctl"); err != nil {
-		return false
-	}
-	if _, err := os.Stat("/proc/1/comm"); err == nil {
-		filerc, err := os.Open("/proc/1/comm")
+	pid1IsSystemd := func() bool {
+		// 校验 PID 1 进程名，防止容器/chroot 中误判为 systemd
+		comm, err := readFile(procOneCommPath)
 		if err != nil {
 			return false
 		}
-		defer filerc.Close()
+		return strings.TrimSpace(string(comm)) == "systemd"
+	}
 
-		buf := new(bytes.Buffer)
-		_, _ = buf.ReadFrom(filerc)
-		contents := buf.String()
-
-		if strings.Trim(contents, " \r\n") == "systemd" {
+	if _, err := statFile(systemdRunPath); err == nil {
+		if pid1IsSystemd() {
 			return true
 		}
+		// /run/systemd/system 可能被挂载进容器，但 PID 1 不是 systemd
+		return false
 	}
-	return false
+
+	if _, err := lookPath("rpm-ostree"); err == nil && pid1IsSystemd() {
+		return true
+	}
+
+	if _, err := lookPath("systemctl"); err != nil {
+		return false
+	}
+
+	return pid1IsSystemd()
 }
 
 type systemd struct {
@@ -266,6 +275,7 @@ func (s *systemd) Run() error {
 	s.Option.funcSingle(optionRunWait, func() {
 		sigChan := make(chan os.Signal, 3)
 		signal.Notify(sigChan, syscall.SIGTERM, os.Interrupt)
+		defer signal.Stop(sigChan) // 防止重复 Run 时通知泄漏
 		<-sigChan
 	})()
 

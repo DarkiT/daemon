@@ -13,7 +13,8 @@ import (
 	"github.com/kardianos/service" //nolint:depguard
 )
 
-var logger service.Logger //nolint:gochecknoglobals
+var logger service.Logger        //nolint:gochecknoglobals
+var stopDelay = time.Second * 13 //nolint:gochecknoglobals
 
 type program struct{}
 
@@ -29,7 +30,7 @@ func (p *program) run() {
 
 func (p *program) Stop(_ service.Service) error {
 	// Stop should not block. Return with a few seconds.
-	<-time.After(time.Second * 13)
+	<-time.After(stopDelay)
 	return nil
 }
 

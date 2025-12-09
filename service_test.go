@@ -7,6 +7,7 @@ package service_test
 import (
 	"log"
 	"os"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -29,10 +30,10 @@ func TestRunInterrupt(t *testing.T) {
 	}()
 
 	go func() {
-		for i := 0; i < 25 && p.numStopped == 0; i++ {
+		for i := 0; i < 25 && p.numStopped.Load() == 0; i++ {
 			<-time.After(200 * time.Millisecond)
 		}
-		if p.numStopped == 0 {
+		if p.numStopped.Load() == 0 {
 			log.Fatal("Run() hasn't been stopped")
 		}
 	}()
@@ -71,7 +72,7 @@ func TestUserRunInterrupt(t *testing.T) {
 }
 
 type program struct {
-	numStopped int
+	numStopped atomic.Int64
 }
 
 func (p *program) Start(_ service.Service) error {
@@ -84,6 +85,6 @@ func (p *program) run() {
 }
 
 func (p *program) Stop(_ service.Service) error {
-	p.numStopped++
+	p.numStopped.Add(1)
 	return nil
 }

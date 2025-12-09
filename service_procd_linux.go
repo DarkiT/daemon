@@ -8,10 +8,13 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"text/template"
 	"time"
 )
+
+var procdRcDir = "rc.d" //nolint:gochecknoglobals
 
 func isProcd() bool {
 	if _, err := exec.LookPath("procd"); err == nil {
@@ -34,7 +37,7 @@ func newProcdService(i Interface, platform string, c *Config) (Service, error) {
 
 	p := &procd{
 		sysv:       sv,
-		scriptPath: "/etc/init.d/" + sv.Name,
+		scriptPath: filepath.Join(sysvEtcDir, sysvInitDirName, sv.Name),
 	}
 	return p, nil
 }
@@ -89,10 +92,10 @@ func (p *procd) Install() error {
 		return err
 	}
 
-	if err = os.Symlink(confPath, "/etc/rc.d/S50"+p.Name); err != nil {
+	if err = os.Symlink(confPath, filepath.Join(sysvEtcDir, procdRcDir, "S50"+p.Name)); err != nil {
 		return err
 	}
-	if err = os.Symlink(confPath, "/etc/rc.d/K02"+p.Name); err != nil {
+	if err = os.Symlink(confPath, filepath.Join(sysvEtcDir, procdRcDir, "K02"+p.Name)); err != nil {
 		return err
 	}
 

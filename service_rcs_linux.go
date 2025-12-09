@@ -11,11 +11,19 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"syscall"
 	"text/template"
 	"time"
+)
+
+var (
+	rcsEtcDir   = "/etc"        //nolint:gochecknoglobals
+	rcsInitDir  = "init.d"      //nolint:gochecknoglobals
+	rcsRcDir    = "rc.d"        //nolint:gochecknoglobals
+	rcsLookPath = exec.LookPath //nolint:gochecknoglobals
 )
 
 type rcs struct {
@@ -25,14 +33,14 @@ type rcs struct {
 }
 
 func isRCS() bool {
-	if _, err := os.Stat("/etc/init.d/rcS"); err != nil {
+	if _, err := os.Stat(filepath.Join(rcsEtcDir, rcsInitDir, "rcS")); err != nil {
 		return false
 	}
-	if _, err := exec.LookPath("service"); err == nil {
+	if _, err := rcsLookPath("service"); err == nil {
 		return false
 	}
-	if _, err := os.Stat("/etc/inittab"); err == nil {
-		filerc, err := os.Open("/etc/inittab")
+	if _, err := os.Stat(filepath.Join(rcsEtcDir, "inittab")); err == nil {
+		filerc, err := os.Open(filepath.Join(rcsEtcDir, "inittab"))
 		if err != nil {
 			return false
 		}
@@ -79,7 +87,7 @@ func (s *rcs) configPath() (string, error) {
 		return "", errNoUserServiceRCS
 	}
 
-	return "/etc/init.d/" + s.Config.Name, nil
+	return filepath.Join(rcsEtcDir, rcsInitDir, s.Config.Name), nil
 }
 
 func (s *rcs) template() *template.Template {
@@ -131,7 +139,7 @@ func (s *rcs) Install() error {
 		return err
 	}
 
-	if err = os.Symlink(confPath, "/etc/rc.d/S50"+s.Name); err != nil {
+	if err = os.Symlink(confPath, filepath.Join(rcsEtcDir, rcsRcDir, "S50"+s.Name)); err != nil {
 		return err
 	}
 
@@ -146,7 +154,7 @@ func (s *rcs) Uninstall() error {
 	if err := os.Remove(cp); err != nil {
 		return err
 	}
-	if err := os.Remove("/etc/rc.d/S50" + s.Name); err != nil {
+	if err := os.Remove(filepath.Join(rcsEtcDir, rcsRcDir, "S50"+s.Name)); err != nil {
 		return err
 	}
 	return nil
@@ -179,7 +187,7 @@ func (s *rcs) Run() error {
 }
 
 func (s *rcs) Status() (Status, error) {
-	_, out, err := runWithOutput("/etc/init.d/"+s.Name, "status")
+	_, out, err := runWithOutput(filepath.Join(rcsEtcDir, rcsInitDir, s.Name), "status")
 	if err != nil {
 		return StatusUnknown, err
 	}
@@ -195,11 +203,11 @@ func (s *rcs) Status() (Status, error) {
 }
 
 func (s *rcs) Start() error {
-	return run("/etc/init.d/"+s.Name, "start")
+	return run(filepath.Join(rcsEtcDir, rcsInitDir, s.Name), "start")
 }
 
 func (s *rcs) Stop() error {
-	return run("/etc/init.d/"+s.Name, "stop")
+	return run(filepath.Join(rcsEtcDir, rcsInitDir, s.Name), "stop")
 }
 
 func (s *rcs) Restart() error {

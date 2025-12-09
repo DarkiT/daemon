@@ -13,7 +13,8 @@ import (
 	"github.com/kardianos/service" //nolint:depguard
 )
 
-var logger service.Logger //nolint:gochecknoglobals
+var logger service.Logger               //nolint:gochecknoglobals
+var logTickerDuration = 2 * time.Second //nolint:gochecknoglobals
 
 // Program structures.
 //
@@ -39,7 +40,7 @@ func (p *program) Start(_ service.Service) error {
 //nolint:errcheck,unparam
 func (p *program) run() error {
 	logger.Infof("I'm running %v.", service.Platform())
-	ticker := time.NewTicker(2 * time.Second)
+	ticker := time.NewTicker(logTickerDuration)
 	for {
 		select {
 		case tm := <-ticker.C:

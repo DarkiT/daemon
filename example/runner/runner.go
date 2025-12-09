@@ -32,7 +32,8 @@ type Config struct {
 	Stdout string `json:"stdout"`
 }
 
-var logger service.Logger //nolint:gochecknoglobals
+var logger service.Logger  //nolint:gochecknoglobals
+var runFinishedHook func() //nolint:gochecknoglobals
 
 type program struct {
 	exit    chan struct{}
@@ -92,6 +93,10 @@ func (p *program) run() {
 	err := p.cmd.Run()
 	if err != nil {
 		logger.Warningf("Error running: %v", err)
+	}
+
+	if runFinishedHook != nil {
+		runFinishedHook()
 	}
 }
 

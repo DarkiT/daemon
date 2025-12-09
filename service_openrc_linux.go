@@ -7,18 +7,28 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"regexp"
 	"syscall"
 	"text/template"
 	"time"
 )
 
+// 可测试的可变路径/命令。
+var (
+	openrcEtcDir     = "/etc"        //nolint:gochecknoglobals
+	openrcInitDir    = "init.d"      //nolint:gochecknoglobals
+	openrcServiceCmd = "rc-service"  //nolint:gochecknoglobals
+	openrcUpdateCmd  = "rc-update"   //nolint:gochecknoglobals
+	openrcLookPath   = exec.LookPath //nolint:gochecknoglobals
+)
+
 func isOpenRC() bool {
-	if _, err := exec.LookPath("openrc-init"); err == nil {
+	if _, err := openrcLookPath("openrc-init"); err == nil {
 		return true
 	}
-	if _, err := os.Stat("/etc/inittab"); err == nil {
-		filerc, err := os.Open("/etc/inittab")
+	if _, err := os.Stat(filepath.Join(openrcEtcDir, "inittab")); err == nil {
+		filerc, err := os.Open(filepath.Join(openrcEtcDir, "inittab"))
 		if err != nil {
 			return false
 		}
@@ -78,7 +88,7 @@ func (s *openrc) configPath() (string, error) {
 		return "", errNoUserServiceOpenRC
 	}
 
-	return "/etc/init.d/" + s.Config.Name, nil
+	return filepath.Join(openrcEtcDir, openrcInitDir, s.Config.Name), nil
 }
 
 func (s *openrc) Install() error {
@@ -170,12 +180,12 @@ func (s *openrc) Status() (Status, error) {
 	// see https://github.com/OpenRC/openrc/blob/master/src/rc-service/rc-service.c#L153-L157
 
 	// To be able to detect whether a service is installed or not, we need to try to resolve the service
-	err := run("rc-service", "--resolve", s.Name)
+	err := run(openrcServiceCmd, "--resolve", s.Name)
 	if err != nil {
 		return StatusUnknown, ErrNotInstalled
 	}
 
-	_, out, err := runWithOutput("rc-service", s.Name, "status")
+	_, out, err := runWithOutput(openrcServiceCmd, s.Name, "status")
 	if err != nil {
 		if exiterr, ok := err.(*exec.ExitError); ok {
 			// The program has exited with an exit code != 0
@@ -196,11 +206,11 @@ func (s *openrc) Status() (Status, error) {
 }
 
 func (s *openrc) Start() error {
-	return run("rc-service", s.Name, "start")
+	return run(openrcServiceCmd, s.Name, "start")
 }
 
 func (s *openrc) Stop() error {
-	return run("rc-service", s.Name, "stop")
+	return run(openrcServiceCmd, s.Name, "stop")
 }
 
 func (s *openrc) Restart() error {
@@ -217,7 +227,7 @@ func (s *openrc) runAction(action string) error {
 }
 
 func (s *openrc) run(action string, args ...string) error {
-	return run("rc-update", append([]string{action}, args...)...)
+	return run(openrcUpdateCmd, append([]string{action}, args...)...)
 }
 
 const openRCScript = `#!/sbin/openrc-run

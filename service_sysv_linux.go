@@ -9,10 +9,23 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"text/template"
 	"time"
+)
+
+// 可注入的路径与文件操作，便于单元测试隔离真实 /etc。
+var (
+	sysvEtcDir      = "/etc"      //nolint:gochecknoglobals
+	sysvInitDirName = "init.d"    //nolint:gochecknoglobals
+	sysvRcDirFmt    = "rc%s.d"    //nolint:gochecknoglobals
+	sysvStartPrefix = "S50"       //nolint:gochecknoglobals
+	sysvStopPrefix  = "K02"       //nolint:gochecknoglobals
+	sysvMkdirAll    = os.MkdirAll //nolint:gochecknoglobals
+	sysvChmod       = os.Chmod    //nolint:gochecknoglobals
+	sysvSymlink     = os.Symlink  //nolint:gochecknoglobals
 )
 
 type sysv struct {
@@ -26,6 +39,11 @@ func newSystemVService(i Interface, platform string, c *Config) (Service, error)
 		i:        i,
 		platform: platform,
 		Config:   c,
+	}
+
+	if s.Option.bool(optionUserService, optionUserServiceDefault) {
+		// SysV 不支持用户服务，构造阶段即返回错误避免延迟暴露
+		return nil, errNoUserServiceSystemV
 	}
 
 	return s, nil
@@ -49,7 +67,7 @@ func (s *sysv) configPath() (string, error) {
 		return "", errNoUserServiceSystemV
 	}
 
-	return "/etc/init.d/" + s.Config.Name, nil
+	return filepath.Join(sysvEtcDir, sysvInitDirName, s.Config.Name), nil
 }
 
 func (s *sysv) template() *template.Template {
@@ -83,7 +101,7 @@ func (s *sysv) Install() error {
 	}
 
 	if s.Option.bool(optionLogOutput, optionLogOutputDefault) {
-		if err := os.MkdirAll(s.Option.string(optionLogDirectory, defaultLogDirectory), 0o755); err != nil {
+		if err := sysvMkdirAll(s.Option.string(optionLogDirectory, defaultLogDirectory), 0o755); err != nil {
 			return err
 		}
 	}
@@ -103,16 +121,18 @@ func (s *sysv) Install() error {
 		return err
 	}
 
-	if err = os.Chmod(confPath, 0o755); err != nil {
+	if err = sysvChmod(confPath, 0o755); err != nil {
 		return err
 	}
 	for _, i := range [...]string{"2", "3", "4", "5"} {
-		if err = os.Symlink(confPath, "/etc/rc"+i+".d/S50"+s.Name); err != nil {
+		target := filepath.Join(sysvEtcDir, fmt.Sprintf(sysvRcDirFmt, i), sysvStartPrefix+s.Name)
+		if err = sysvSymlink(confPath, target); err != nil {
 			continue
 		}
 	}
 	for _, i := range [...]string{"0", "1", "6"} {
-		if err = os.Symlink(confPath, "/etc/rc"+i+".d/K02"+s.Name); err != nil {
+		target := filepath.Join(sysvEtcDir, fmt.Sprintf(sysvRcDirFmt, i), sysvStopPrefix+s.Name)
+		if err = sysvSymlink(confPath, target); err != nil {
 			continue
 		}
 	}
@@ -151,6 +171,7 @@ func (s *sysv) Run() error {
 	s.Option.funcSingle(optionRunWait, func() {
 		sigChan := make(chan os.Signal, 3)
 		signal.Notify(sigChan, syscall.SIGTERM, os.Interrupt)
+		defer signal.Stop(sigChan) // 释放信号订阅，避免重复 Run 时泄漏
 		<-sigChan
 	})()
 

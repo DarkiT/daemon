@@ -9,18 +9,27 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"syscall"
 	"text/template"
 )
 
+// 可注入路径/命令，便于在测试环境下隔离真实系统。
+var (
+	upstartEtcDir    = "/etc"                      //nolint:gochecknoglobals
+	upstartInitctl   = "/sbin/initctl"             //nolint:gochecknoglobals
+	upstartBridgeBin = "/sbin/upstart-udev-bridge" //nolint:gochecknoglobals
+	upstartStat      = os.Stat                     //nolint:gochecknoglobals
+)
+
 func isUpstart() bool {
-	if _, err := os.Stat("/sbin/upstart-udev-bridge"); err == nil {
+	if _, err := upstartStat(upstartBridgeBin); err == nil {
 		return true
 	}
-	if _, err := os.Stat("/sbin/initctl"); err == nil {
-		if _, out, err := runWithOutput("/sbin/initctl", "--version"); err == nil {
+	if _, err := upstartStat(upstartInitctl); err == nil {
+		if _, out, err := runWithOutput(upstartInitctl, "--version"); err == nil {
 			if strings.Contains(out, "initctl (upstart") {
 				return true
 			}
@@ -66,7 +75,7 @@ func (s *upstart) configPath() (string, error) {
 		return "", errNoUserServiceUpstart
 	}
 
-	return "/etc/init/" + s.Config.Name + ".conf", nil
+	return filepath.Join(upstartEtcDir, "init", s.Config.Name+".conf"), nil
 }
 
 func (s *upstart) hasKillStanza() bool {
@@ -100,7 +109,7 @@ func (s *upstart) hasSetUIDStanza() bool {
 }
 
 func (s *upstart) getUpstartVersion() []int {
-	_, out, err := runWithOutput("/sbin/initctl", "--version")
+	_, out, err := runWithOutput(upstartInitctl, "--version")
 	if err != nil {
 		return nil
 	}

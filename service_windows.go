@@ -439,8 +439,18 @@ func (ws *windowsService) Install() error {
 	err = eventlog.InstallAsEventCreate(ws.Name, eventlog.Error|eventlog.Warning|eventlog.Info)
 	if err != nil {
 		if !strings.Contains(err.Error(), "exists") {
-			s.Delete()
-			return fmt.Errorf("SetupEventLogSource() failed: %s", err)
+			// 安装事件日志失败需回滚已创建的资源，避免脏服务与日志源残留
+			var rollbackErrs []string
+			if removeErr := eventlog.Remove(ws.Name); removeErr != nil {
+				rollbackErrs = append(rollbackErrs, fmt.Sprintf("RemoveEventLogSource failed: %v", removeErr))
+			}
+			if deleteErr := s.Delete(); deleteErr != nil {
+				rollbackErrs = append(rollbackErrs, fmt.Sprintf("service delete failed: %v", deleteErr))
+			}
+			if len(rollbackErrs) > 0 {
+				return fmt.Errorf("SetupEventLogSource() failed: %v; rollback issues: %s", err, strings.Join(rollbackErrs, "; "))
+			}
+			return fmt.Errorf("SetupEventLogSource() failed: %v", err)
 		}
 	}
 	return nil
@@ -493,6 +503,7 @@ func (ws *windowsService) Run() error {
 	sigChan := make(chan os.Signal)
 
 	signal.Notify(sigChan, os.Interrupt)
+	defer signal.Stop(sigChan) // 避免交互模式退出后遗留订阅，防止通道泄漏
 
 	<-sigChan
 
@@ -614,7 +625,7 @@ func (ws *windowsService) stopWait(s *mgr.Service) error {
 				return err
 			}
 		case <-timeout:
-			break
+			return fmt.Errorf("service stop timeout after %v", getStopTimeout()) // 超时立即返回，避免死循环
 		}
 	}
 	return nil
