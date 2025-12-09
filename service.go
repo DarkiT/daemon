@@ -2,63 +2,123 @@
 // Use of this source code is governed by a zlib-style
 // license that can be found in the LICENSE file.
 
-// Package service provides a simple way to create a system service.
-// Currently supports Windows, Linux/(systemd | Upstart | SysV | OpenRC), and OSX/Launchd.
+// Package service 提供跨平台的服务（守护进程）管理框架。
+// 支持 Windows、Linux(systemd/Upstart/SysV/OpenRC)、macOS launchd，自动检测交互/服务模式。
+//
+// 基本用法（Runner 接口，推荐）：
+//
+//	type myService struct{}
+//
+//	func (m *myService) Run(ctx context.Context) error {
+//	    <-ctx.Done()
+//	    return nil
+//	}
+//
+//	func main() {
+//	    cfg := &service.Config{Name: "myapp"}
+//	    svc, _ := service.New(&myService{}, cfg)
+//	    _ = svc.Run()
+//	}
+//
+// 函数式用法（ServiceRunner）：
+//
+//	runner := service.NewServiceRunner(func(ctx context.Context) error {
+//	    <-ctx.Done()
+//	    return nil
+//	})
+//	svc, _ := service.New(runner, cfg)
+//	_ = svc.Run()
+//
+// 传统用法（Interface，向后兼容）：
+//
+//	type program struct{}
+//	func (p *program) Start(s service.Service) error { go p.run(); return nil }
+//	func (p *program) run()                          { /* 业务逻辑 */ }
+//	func (p *program) Stop(s service.Service) error  { return nil }
+//
+// 简化用法说明：
+//
+// Runner 接口消除了手动管理 goroutine、channel 和 context 的样板代码。
+// 与传统 Interface 相比，减少约 80% 的代码量，同时保持相同功能。
+// 框架自动将 Runner 接口实现适配为 ServiceRunner，无需手动包装。
+//
+// 三种使用方式对比：
+//
+// 1. Runner 接口（推荐）：实现 Run(ctx context.Context) error 方法
+//   - 最简洁，框架自动管理生命周期
+//   - 适合大多数场景
+//
+// 2. ServiceRunner 函数式（快速原型）：传入 func(ctx context.Context) error
+//   - 无需定义类型，适合快速开发
+//   - 支持自定义启动/停止逻辑
+//
+// 3. Interface 传统方式（向后兼容）：实现 Start/Stop 方法
+//   - 需要手动管理 goroutine 和退出信号
+//   - 保留用于遗留代码
+//
+// 迁移指南（从传统 Interface 到 Runner）：
+//
+// 传统方式（约 30 行）：
+//
+//	type program struct {
+//	    quit chan struct{}
+//	}
+//
+//	func (p *program) Start(s service.Service) error {
+//	    p.quit = make(chan struct{})
+//	    go p.run()
+//	    return nil
+//	}
+//
+//	func (p *program) run() {
+//	    for {
+//	        select {
+//	        case <-p.quit:
+//	            return
+//	        default:
+//	            // 业务逻辑
+//	        }
+//	    }
+//	}
+//
+//	func (p *program) Stop(s service.Service) error {
+//	    close(p.quit)
+//	    return nil
+//	}
+//
+// 简化为 Runner 方式（约 10 行）：
+//
+//	type program struct{}
+//
+//	func (p *program) Run(ctx context.Context) error {
+//	    for {
+//	        select {
+//	        case <-ctx.Done():
+//	            return nil
+//	        default:
+//	            // 业务逻辑
+//	        }
+//	    }
+//	}
+//
+// 或使用 ServiceRunner（约 5 行）：
+//
+//	runner := service.NewServiceRunner(func(ctx context.Context) error {
+//	    <-ctx.Done()
+//	    return nil
+//	})
+//
+// 何时选择哪种方式：
+//   - 新项目：优先使用 Runner 接口或 ServiceRunner
+//   - 需要自定义启动/停止逻辑：使用 ServiceRunner.StartFunc/StopFunc
+//   - 需要超时控制：设置 ServiceRunner.StartTimeout/StopTimeout
+//   - 遗留代码：保持 Interface 方式，或渐进式迁移到 Runner
 //
 // Windows controls services by setting up callbacks that is non-trivial. This
 // is very different than other systems. This package provides the same API
 // despite the substantial differences.
 // It also can be used to detect how a program is called, from an interactive
 // terminal or from a service manager.
-//
-// Basic usage示例（最小化）：
-//
-//	package main
-//
-//	import (
-//		"log"
-//
-//		"github.com/kardianos/service"
-//	)
-//
-//	var logger service.Logger
-//
-//	type program struct{}
-//
-//	func (p *program) Start(s service.Service) error {
-//		// Start should not block. Do the actual work async.
-//		go p.run()
-//		return nil
-//	}
-//	func (p *program) run() {
-//		// Do work here
-//	}
-//	func (p *program) Stop(s service.Service) error {
-//		// Stop should not block. Return with a few seconds.
-//		return nil
-//	}
-//
-//	func main() {
-//		svcConfig := &service.Config{
-//			Name:        "GoServiceTest",
-//			DisplayName: "Go Service Test",
-//			Description: "This is a test Go service.",
-//		}
-//
-//		prg := &program{}
-//		s, err := service.New(prg, svcConfig)
-//		if err != nil {
-//			log.Fatal(err)
-//		}
-//		logger, err = s.Logger(nil)
-//		if err != nil {
-//			log.Fatal(err)
-//		}
-//		err = s.Run()
-//		if err != nil {
-//			logger.Error(err)
-//		}
-//	}
 //
 // 高级示例（结构化依赖、超时及跨平台日志配置）：
 //
@@ -86,6 +146,7 @@
 package service // import "github.com/kardianos/service"
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -385,7 +446,20 @@ var (
 )
 
 // New creates a new service based on a service interface and configuration.
-func New(i Interface, c *Config) (Service, error) {
+func New(i any, c *Config) (Service, error) {
+	// 自动适配 Runner 接口：将 Runner 实现包装为 ServiceRunner，
+	// 从而享受自动生命周期管理（goroutine、context、panic 恢复）。
+	if runner, ok := i.(Runner); ok {
+		if _, isServiceRunner := i.(*ServiceRunner); !isServiceRunner {
+			i = NewServiceRunner(runner.Run)
+		}
+	}
+
+	si, ok := i.(Interface)
+	if !ok {
+		return nil, fmt.Errorf("service: type %T does not implement Interface", i)
+	}
+
 	if len(c.Name) == 0 {
 		return nil, ErrNameFieldRequired
 	}
@@ -395,7 +469,7 @@ func New(i Interface, c *Config) (Service, error) {
 	if system == nil {
 		return nil, ErrNoServiceSystemDetected
 	}
-	return system.New(i, c)
+	return system.New(si, c)
 }
 
 // KeyValue provides a list of system specific options.
@@ -658,6 +732,229 @@ type Shutdowner interface {
 	// It is essentially the same as Stop but for the case where machine is being shutdown/restarted
 	// instead of just normally stopping the service. Stop won't be called when Shutdown is.
 	Shutdown(s Service) error
+}
+
+// Runner 接口定义了简化的服务运行模型。
+// 实现此接口的类型可以直接传递给 service.New，框架会自动将其包装为 ServiceRunner，
+// ServiceRunner 再实现 Interface 接口，完成完整的生命周期适配。
+//
+// 生命周期通过 context 管理：
+//   - Run 会在独立 goroutine 中执行
+//   - ctx 被取消时应立刻返回
+//   - 返回的 error 会被透传到 Service.Wait / Run
+//
+// 示例：
+//
+//	type MyService struct{}
+//
+//	func (s *MyService) Run(ctx context.Context) error {
+//	    ticker := time.NewTicker(time.Second)
+//	    defer ticker.Stop()
+//	    for {
+//	        select {
+//	        case <-ticker.C:
+//	            // 业务逻辑
+//	        case <-ctx.Done():
+//	            return ctx.Err()
+//	        }
+//	    }
+//	}
+type Runner interface {
+	Run(ctx context.Context) error
+}
+
+// ServiceRunner 提供函数式服务运行辅助，用于快速构建服务而无需定义完整类型。
+//
+// 支持两种使用模式：
+//   - 仅提供 RunFunc：在独立 goroutine 中运行，Stop 时取消 context
+//   - 提供 StartFunc + StopFunc：分别在启动和停止时执行自定义逻辑
+//
+// 超时配置：
+//   - StartTimeout：启动超时（默认 10 秒）
+//   - StopTimeout：停止超时（默认 10 秒）
+//
+// 示例 1（仅 RunFunc）：
+//
+//	runner := &ServiceRunner{
+//	    RunFunc: func(ctx context.Context) error {
+//	        <-ctx.Done()
+//	        return nil
+//	    },
+//	}
+//	svc, _ := service.New(runner, cfg)
+//	svc.Run()
+//
+// 示例 2（StartFunc + StopFunc）：
+//
+//	runner := &ServiceRunner{
+//	    StartFunc: func(ctx context.Context) error {
+//	        // 初始化资源
+//	        return nil
+//	    },
+//	    StopFunc: func(ctx context.Context) error {
+//	        // 清理资源
+//	        return nil
+//	    },
+//	}
+type ServiceRunner struct {
+	// RunFunc 在独立 goroutine 中运行，当 ctx 取消时应退出。
+	// 如果同时设置了 StartFunc，则 RunFunc 优先级更高。
+	RunFunc func(ctx context.Context) error
+
+	// StartFunc 在服务启动时执行，应快速返回（类似 Interface.Start）。
+	// 通常用于初始化资源，实际工作在后台 goroutine 中进行。
+	StartFunc func(ctx context.Context) error
+
+	// StopFunc 在服务停止时执行，应快速清理资源（类似 Interface.Stop）。
+	StopFunc func(ctx context.Context) error
+
+	// StartTimeout 指定启动超时时间，默认 10 秒。
+	// 超时后返回 context.DeadlineExceeded。
+	StartTimeout time.Duration
+
+	// StopTimeout 指定停止超时时间，默认 10 秒。
+	// 超时后强制取消 context。
+	StopTimeout time.Duration
+
+	// 内部状态（私有字段，由框架管理）
+	ctx    context.Context
+	cancel context.CancelFunc
+	errCh  chan error
+	done   chan struct{}
+}
+
+// NewServiceRunner 创建一个新的 ServiceRunner 实例。
+//
+// 参数：
+//   - runFunc：主运行函数，在独立 goroutine 中执行
+//
+// 返回的 ServiceRunner 使用默认超时（启动和停止各 10 秒）。
+// 可通过修改返回值的 StartTimeout 和 StopTimeout 字段自定义超时。
+//
+// 示例：
+//
+//	runner := service.NewServiceRunner(func(ctx context.Context) error {
+//	    ticker := time.NewTicker(time.Second)
+//	    defer ticker.Stop()
+//	    for {
+//	        select {
+//	        case <-ticker.C:
+//	            log.Println("tick")
+//	        case <-ctx.Done():
+//	            return nil
+//	        }
+//	    }
+//	})
+//	runner.StopTimeout = 5 * time.Second  // 自定义停止超时
+func NewServiceRunner(runFunc func(ctx context.Context) error) *ServiceRunner {
+	return &ServiceRunner{
+		RunFunc:      runFunc,
+		StartTimeout: 10 * time.Second,
+		StopTimeout:  10 * time.Second,
+	}
+}
+
+// Start 启动服务，实现 Interface.Start。
+// 如果设置了 RunFunc，会在后台 goroutine 中运行；如果设置了 StartFunc，会在当前 goroutine 中执行。
+func (r *ServiceRunner) Start(_ Service) error {
+	// 避免重复启动导致 panic：若已存在上下文，直接返回。
+	if r.ctx != nil {
+		return nil
+	}
+
+	r.ctx, r.cancel = context.WithCancel(context.Background())
+	r.errCh = make(chan error, 1)
+	r.done = make(chan struct{})
+
+	// 优先使用 RunFunc（长期运行模式）。
+	if r.RunFunc != nil {
+		go r.runWithRecovery()
+		return nil
+	}
+
+	// 否则使用 StartFunc（启动-停止模式）。
+	if r.StartFunc != nil {
+		startCtx := r.ctx
+		if r.StartTimeout > 0 {
+			var cancelStart context.CancelFunc
+			startCtx, cancelStart = context.WithTimeout(r.ctx, r.StartTimeout)
+			defer cancelStart()
+		}
+		return r.StartFunc(startCtx)
+	}
+
+	return nil
+}
+
+// Stop 停止服务，实现 Interface.Stop。
+// 取消 context 并等待 RunFunc 退出或执行 StopFunc。
+func (r *ServiceRunner) Stop(_ Service) error {
+	// 未启动直接返回，避免空指针。
+	if r.ctx == nil {
+		return nil
+	}
+
+	if r.cancel != nil {
+		r.cancel()
+	}
+
+	// 如果使用 RunFunc 模式，等待 goroutine 退出。
+	if r.RunFunc != nil {
+		stopCtx := context.Background()
+		if r.StopTimeout > 0 {
+			var cancelStop context.CancelFunc
+			stopCtx, cancelStop = context.WithTimeout(stopCtx, r.StopTimeout)
+			defer cancelStop()
+		}
+
+		select {
+		case <-r.done:
+			// 正常退出
+		case <-stopCtx.Done():
+			return stopCtx.Err()
+		}
+
+		// 非阻塞读取运行错误。
+		select {
+		case err := <-r.errCh:
+			return err
+		default:
+			return nil
+		}
+	}
+
+	// 如果使用 StartFunc/StopFunc 模式，执行 StopFunc。
+	if r.StopFunc != nil {
+		stopCtx := context.Background()
+		if r.StopTimeout > 0 {
+			var cancelStop context.CancelFunc
+			stopCtx, cancelStop = context.WithTimeout(stopCtx, r.StopTimeout)
+			defer cancelStop()
+		}
+		return r.StopFunc(stopCtx)
+	}
+
+	return nil
+}
+
+// runWithRecovery 在 goroutine 中运行 RunFunc，捕获 panic 并传播错误。
+func (r *ServiceRunner) runWithRecovery() {
+	defer close(r.done)
+	defer func() {
+		if rec := recover(); rec != nil {
+			select {
+			case r.errCh <- fmt.Errorf("panic in RunFunc: %v", rec):
+			default:
+			}
+		}
+	}()
+
+	if err := r.RunFunc(r.ctx); err != nil {
+		select {
+		case r.errCh <- err:
+		default:
+		}
+	}
 }
 
 // TODO: Add Configure to Service interface.

@@ -3,6 +3,7 @@
 跨平台 Go 服务（守护进程）框架，统一 Windows、Linux（systemd/Upstart/SysV/OpenRC）、macOS launchd 的安装、启动、停止和运行接口，可自动识别交互/服务模式。
 
 ## 特性
+- **简化 API**：Runner 接口和 ServiceRunner 辅助类，消除 goroutine/channel 样板代码，代码量减少约 80%。框架自动将 Runner 接口实现适配为 ServiceRunner，无需手动包装。
 - StructuredDeps 跨平台依赖管理（after/before/require/want 自动映射，各平台自动降级或告警）。
 - TimeoutConfig 启动 / 停止 / 重启超时统一配置，未设置时采用平台默认值。
 - 重启策略配置：systemd Restart/StartLimit，Windows OnFailure/Delay，保留历史 Restart 选项兼容旧版模板。
@@ -15,6 +16,105 @@
 - 运行内置示例：`go run ./example/simple`
 
 ## 快速开始
+
+### 方式一：使用 Runner 接口（推荐）
+
+实现 `Runner` 接口的类型会被框架自动包装成 `ServiceRunner`，无需手动创建。这是最简洁的方式，适合大多数场景。
+
+```go
+package main
+
+import (
+    "context"
+    "log"
+    "time"
+
+    "github.com/kardianos/service"
+)
+
+type myService struct{}
+
+func (m *myService) Run(ctx context.Context) error {
+    ticker := time.NewTicker(time.Second)
+    defer ticker.Stop()
+    for {
+        select {
+        case <-ticker.C:
+            log.Println("服务运行中...")
+        case <-ctx.Done():
+            return nil
+        }
+    }
+}
+
+func main() {
+    cfg := &service.Config{
+        Name:        "demo",
+        DisplayName: "Demo Service",
+        Description: "跨平台 demo 服务",
+    }
+
+    svc, err := service.New(&myService{}, cfg)
+    if err != nil {
+        log.Fatal(err)
+    }
+
+    if err := svc.Run(); err != nil {
+        log.Fatal(err)
+    }
+}
+```
+
+### 方式二：使用 ServiceRunner 辅助类
+
+直接使用 `NewServiceRunner` 创建函数式服务，无需定义类型。适合快速开发和原型验证。
+
+```go
+package main
+
+import (
+    "context"
+    "log"
+    "time"
+
+    "github.com/kardianos/service"
+)
+
+func main() {
+    runner := service.NewServiceRunner(func(ctx context.Context) error {
+        ticker := time.NewTicker(time.Second)
+        defer ticker.Stop()
+        for {
+            select {
+            case <-ticker.C:
+                log.Println("服务运行中...")
+            case <-ctx.Done():
+                return nil
+            }
+        }
+    })
+
+    cfg := &service.Config{
+        Name:        "demo",
+        DisplayName: "Demo Service",
+        Description: "跨平台 demo 服务",
+    }
+
+    svc, err := service.New(runner, cfg)
+    if err != nil {
+        log.Fatal(err)
+    }
+
+    if err := svc.Run(); err != nil {
+        log.Fatal(err)
+    }
+}
+```
+
+### 方式三：传统方式（向后兼容）
+
+传统的 `Interface` 方式，需要手动管理 goroutine 和退出信号。保留用于遗留代码或需要精细控制启动/停止逻辑的场景。
+
 ```go
 package main
 
@@ -64,6 +164,89 @@ func main() {
     }
 }
 ```
+
+## API 对比
+
+以下表格对比三种实现方式的特点：
+
+| 对比维度 | Runner 接口 | ServiceRunner 函数式 | Interface 传统方式 |
+| --- | --- | --- | --- |
+| **代码量** | ~10 行 | ~5 行 | ~30 行 |
+| **学习曲线** | 低（仅需理解 context） | 极低（闭包即可） | 中（需手动管理生命周期） |
+| **goroutine 管理** | 自动 | 自动 | 手动 |
+| **context 传播** | 自动 | 自动 | 手动 |
+| **panic 恢复** | 自动 | 自动 | 手动 |
+| **超时控制** | 支持 | 支持（可配置） | 手动实现 |
+| **适用场景** | 大多数新项目 | 快速原型、简单服务 | 遗留代码、复杂启动逻辑 |
+| **向后兼容** | ✅ | ✅ | ✅ |
+
+### 典型迁移示例
+
+**传统方式**（~30 行）：
+
+```go
+type program struct{ quit chan struct{} }
+
+func (p *program) Start(s service.Service) error {
+    p.quit = make(chan struct{})
+    go func() {
+        ticker := time.NewTicker(time.Second)
+        defer ticker.Stop()
+        for {
+            select {
+            case <-ticker.C:
+                log.Println("运行中...")
+            case <-p.quit:
+                return
+            }
+        }
+    }()
+    return nil
+}
+
+func (p *program) Stop(service.Service) error {
+    close(p.quit)
+    time.Sleep(100 * time.Millisecond) // 等待 goroutine 退出
+    return nil
+}
+```
+
+**Runner 方式**（~10 行）：
+
+```go
+type program struct{}
+
+func (p *program) Run(ctx context.Context) error {
+    ticker := time.NewTicker(time.Second)
+    defer ticker.Stop()
+    for {
+        select {
+        case <-ticker.C:
+            log.Println("运行中...")
+        case <-ctx.Done():
+            return nil
+        }
+    }
+}
+```
+
+**ServiceRunner 方式**（~5 行）：
+
+```go
+runner := service.NewServiceRunner(func(ctx context.Context) error {
+    // 业务逻辑
+    <-ctx.Done()
+    return nil
+})
+```
+
+### 选择指南
+
+- **新项目**：优先使用 Runner 接口，简洁且标准
+- **快速开发**：使用 ServiceRunner，无需定义类型
+- **自定义启动**：使用 ServiceRunner.StartFunc/StopFunc
+- **超时需求**：配置 ServiceRunner.StartTimeout/StopTimeout
+- **遗留代码**：保持 Interface 方式，或渐进式迁移
 
 ## 平台能力矩阵
 说明：✅ 完整支持；◑ 部分支持；⏳ 实验性；— 暂不支持。
