@@ -82,6 +82,12 @@ func (s *sysv) Install() error {
 		return err
 	}
 
+	if s.Option.bool(optionLogOutput, optionLogOutputDefault) {
+		if err := os.MkdirAll(s.Option.string(optionLogDirectory, defaultLogDirectory), 0o755); err != nil {
+			return err
+		}
+	}
+
 	to := &struct {
 		*Config
 		Path         string

@@ -233,7 +233,7 @@ func (ws *windowsService) Execute(args []string, r <-chan svc.ChangeRequest, cha
 		return true, 1
 	}
 
-	cmdsAccepted := svc.AcceptStop | svc.AcceptShutdown
+	cmdsAccepted := svc.AcceptStop | svc.AcceptShutdown | svc.AcceptSessionChange | svc.AcceptPreShutdown
 	// give service a chance to init with proper accepts
 	// if it has nothing to init (or had no time to decide) we use defaults
 	select {
@@ -258,6 +258,12 @@ func (ws *windowsService) run(r <-chan svc.ChangeRequest, changes *changesWrappe
 			switch c.Cmd {
 			case svc.Interrogate:
 				changes.set(c.CurrentStatus)
+			case svc.PreShutdown:
+				changes.set(svc.Status{State: svc.StopPending})
+				if err := ws.i.Stop(ws); err != nil {
+					return err
+				}
+				return nil
 			case svc.Stop:
 				changes.set(svc.Status{State: svc.StopPending})
 				if err := ws.i.Stop(ws); err != nil {
