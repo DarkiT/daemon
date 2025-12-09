@@ -3,6 +3,7 @@ package main
 import (
 	"flag"
 	"os"
+	"sync"
 	"testing"
 	"time"
 
@@ -34,9 +35,26 @@ func (stubSystem) New(service.Interface, *service.Config) (service.Service, erro
 	return stubService{}, nil
 }
 
+var (
+	stubSystemOnce sync.Once
+	loggerOnce     sync.Once
+)
+
+func setupStubSystem() {
+	stubSystemOnce.Do(func() {
+		service.ChooseSystem(stubSystem{})
+	})
+}
+
+func setupLogger() {
+	loggerOnce.Do(func() {
+		logger = service.ConsoleLogger
+	})
+}
+
 func TestProgramStartStop(t *testing.T) {
-	service.ChooseSystem(stubSystem{})
-	logger = service.ConsoleLogger
+	setupStubSystem()
+	setupLogger()
 	logTickerDuration = 10 * time.Millisecond
 	p := &program{}
 	if err := p.Start(stubService{}); err != nil {
@@ -49,16 +67,16 @@ func TestProgramStartStop(t *testing.T) {
 }
 
 func TestMainStub(t *testing.T) {
-	service.ChooseSystem(stubSystem{})
-	logger = service.ConsoleLogger
+	setupStubSystem()
+	setupLogger()
 	flag.CommandLine = flag.NewFlagSet(os.Args[0], flag.ExitOnError)
 	os.Args = []string{"cmd"}
 	main()
 }
 
 func TestMainWithServiceFlag(t *testing.T) {
-	service.ChooseSystem(stubSystem{})
-	logger = service.ConsoleLogger
+	setupStubSystem()
+	setupLogger()
 	flag.CommandLine = flag.NewFlagSet(os.Args[0], flag.ExitOnError)
 	os.Args = []string{"cmd", "-service", "start"}
 	main()

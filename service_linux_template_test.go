@@ -318,20 +318,23 @@ func TestOpenRCTemplateLegacyDependencies(t *testing.T) {
 func TestSystemdTemplateStructuredDeps(t *testing.T) {
 	data := &struct {
 		*Config
-		Path                 string
-		HasOutputFileSupport bool
-		ReloadSignal         string
-		PIDFile              string
-		LimitNOFILE          int
-		Restart              string
-		SuccessExitStatus    string
-		LogOutput            bool
-		LogDirectory         string
-		RestartSec           string
-		KillMode             string
-		KillSignal           string
-		TimeoutStopSec       string
-		EnvFile              string
+		Path                  string
+		HasOutputFileSupport  bool
+		ReloadSignal          string
+		PIDFile               string
+		LimitNOFILE           int
+		Restart               string
+		RestartSecOption      string
+		RestartSecDefault     string
+		SuccessExitStatus     string
+		LogOutput             bool
+		LogDirectory          string
+		KillMode              string
+		KillSignal            string
+		TimeoutStopSec        string
+		EnvFile               string
+		StartLimitBurst       int
+		StartLimitIntervalSec int
 	}{
 		Config: &Config{
 			Name:        "svc",
@@ -345,20 +348,23 @@ func TestSystemdTemplateStructuredDeps(t *testing.T) {
 			},
 			Dependencies: []string{"After=legacy.service"},
 		},
-		Path:                 "/usr/bin/app",
-		HasOutputFileSupport: true,
-		ReloadSignal:         "",
-		PIDFile:              "",
-		LimitNOFILE:          -1,
-		Restart:              "",
-		SuccessExitStatus:    "",
-		LogOutput:            false,
-		LogDirectory:         "/var/log",
-		RestartSec:           "",
-		KillMode:             "",
-		KillSignal:           "",
-		TimeoutStopSec:       "",
-		EnvFile:              "",
+		Path:                  "/usr/bin/app",
+		HasOutputFileSupport:  true,
+		ReloadSignal:          "",
+		PIDFile:               "",
+		LimitNOFILE:           -1,
+		Restart:               "",
+		RestartSecOption:      "",
+		RestartSecDefault:     "120s",
+		SuccessExitStatus:     "",
+		LogOutput:             false,
+		LogDirectory:          "/var/log",
+		KillMode:              "",
+		KillSignal:            "",
+		TimeoutStopSec:        "",
+		EnvFile:               "",
+		StartLimitBurst:       0,
+		StartLimitIntervalSec: 0,
 	}
 
 	var buf bytes.Buffer

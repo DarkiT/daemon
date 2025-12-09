@@ -65,6 +65,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
+	"time"
 )
 
 const (
@@ -104,6 +106,22 @@ const (
 
 	optionLogDirectory = "LogDirectory"
 	optionRestartSec   = "RestartSec"
+)
+
+// Option* 常量提供跨平台 Option Key，便于调用方避免硬编码字符串。
+const (
+	// OptionRestart systemd：控制重启策略，对应 unit Restart=。
+	OptionRestart = optionRestart
+	// OptionRestartSec systemd：重启前延迟秒数，对应 RestartSec=。
+	OptionRestartSec = optionRestartSec
+	// OptionStartLimitBurst systemd：限流窗口内允许的最大重启次数，对应 StartLimitBurst=。
+	OptionStartLimitBurst = "StartLimitBurst"
+	// OptionStartLimitIntervalSec systemd：重启限流窗口长度（秒），对应 StartLimitIntervalSec=。
+	OptionStartLimitIntervalSec = "StartLimitIntervalSec"
+	// OptionOnFailure Windows：服务失败后的恢复动作。
+	OptionOnFailure = "OnFailure"
+	// OptionOnFailureDelay Windows：服务失败后再次尝试前的延迟。
+	OptionOnFailureDelay = "OnFailureDelay"
 )
 
 // Status represents service status as an byte value.
@@ -156,6 +174,14 @@ type Dependency struct {
 	Type DependencyType // 依赖类型
 }
 
+// TimeoutConfig 定义服务启动、停止和重启的超时配置。
+// 0 值表示使用平台默认超时时间。
+type TimeoutConfig struct {
+	Start   time.Duration // 启动超时时间（0=使用平台默认）
+	Stop    time.Duration // 停止超时时间（0=使用平台默认）
+	Restart time.Duration // 重启间隔时间（仅 systemd/upstart 使用，0=使用平台默认）
+}
+
 // Config provides the setup for a Service. The Name field is required.
 type Config struct {
 	Name        string   // Required name of the service. No spaces suggested.
@@ -189,6 +215,9 @@ type Config struct {
 	Option KeyValue
 
 	EnvVars map[string]string
+
+	// Timeout 定义服务启动、停止和重启的超时配置
+	Timeout TimeoutConfig
 
 	// AllowSudoFallback 仅在缺少 start-stop-daemon 等降权能力时使用 su，默认 false 保持历史行为。
 	AllowSudoFallback bool
@@ -296,6 +325,7 @@ func (c *Config) warnUnsupportedStructuredDeps(logger Logger, platform string, s
 
 //nolint:gochecknoglobals
 var (
+	systemMu       sync.RWMutex
 	system         System
 	systemRegistry []System
 )
@@ -475,6 +505,9 @@ func (kv KeyValue) funcSingle(name string, defaultValue func()) func() {
 
 // Platform returns a description of the system service.
 func Platform() string {
+	systemMu.RLock()
+	defer systemMu.RUnlock()
+
 	if system == nil {
 		return ""
 	}
@@ -484,6 +517,9 @@ func Platform() string {
 // Interactive returns false if running under the OS service manager
 // and true otherwise.
 func Interactive() bool {
+	systemMu.RLock()
+	defer systemMu.RUnlock()
+
 	if system == nil {
 		return true
 	}
@@ -504,18 +540,27 @@ func newSystem() System {
 // SystemServices are considered in the order they are suggested.
 // Calling this may change what Interactive and Platform return.
 func ChooseSystem(a ...System) {
+	systemMu.Lock()
+	defer systemMu.Unlock()
+
 	systemRegistry = a
 	system = newSystem()
 }
 
 // ChosenSystem returns the system that service will use.
 func ChosenSystem() System {
+	systemMu.RLock()
+	defer systemMu.RUnlock()
+
 	return system
 }
 
 // AvailableSystems returns the list of system services considered
 // when choosing the system service.
 func AvailableSystems() []System {
+	systemMu.RLock()
+	defer systemMu.RUnlock()
+
 	return systemRegistry
 }
 

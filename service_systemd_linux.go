@@ -196,36 +196,42 @@ func (s *systemd) Install() error {
 
 	to := &struct {
 		*Config
-		Path                 string
-		HasOutputFileSupport bool
-		ReloadSignal         string
-		PIDFile              string
-		LimitNOFILE          int
-		Restart              string
-		SuccessExitStatus    string
-		LogOutput            bool
-		LogDirectory         string
-		RestartSec           string
-		KillMode             string
-		KillSignal           string
-		TimeoutStopSec       string
-		EnvFile              string
+		Path                  string
+		HasOutputFileSupport  bool
+		ReloadSignal          string
+		PIDFile               string
+		LimitNOFILE           int
+		Restart               string
+		RestartSecOption      string
+		RestartSecDefault     string
+		SuccessExitStatus     string
+		LogOutput             bool
+		LogDirectory          string
+		KillMode              string
+		KillSignal            string
+		TimeoutStopSec        string
+		EnvFile               string
+		StartLimitBurst       int
+		StartLimitIntervalSec int
 	}{
-		s.Config,
-		path,
-		s.hasOutputFileSupport(),
-		s.Option.string(optionReloadSignal, ""),
-		s.Option.string(optionPIDFile, ""),
-		s.Option.int(optionLimitNOFILE, optionLimitNOFILEDefault),
-		s.Option.string(optionRestart, "always"),
-		s.Option.string(optionSuccessExitStatus, ""),
-		s.Option.bool(optionLogOutput, optionLogOutputDefault),
-		s.Option.string(optionLogDirectory, defaultLogDirectory),
-		s.Option.string(optionRestartSec, "120s"),
-		s.Option.string(optionKillMode, ""),
-		s.Option.string(optionKillSignal, ""),
-		s.Option.string(optionTimeoutStopSec, ""),
-		s.envFilePath(),
+		Config:                s.Config,
+		Path:                  path,
+		HasOutputFileSupport:  s.hasOutputFileSupport(),
+		ReloadSignal:          s.Option.string(optionReloadSignal, ""),
+		PIDFile:               s.Option.string(optionPIDFile, ""),
+		LimitNOFILE:           s.Option.int(optionLimitNOFILE, optionLimitNOFILEDefault),
+		Restart:               s.Option.string(optionRestart, "always"),
+		RestartSecOption:      s.Option.string(optionRestartSec, ""),
+		RestartSecDefault:     "120s",
+		SuccessExitStatus:     s.Option.string(optionSuccessExitStatus, ""),
+		LogOutput:             s.Option.bool(optionLogOutput, optionLogOutputDefault),
+		LogDirectory:          s.Option.string(optionLogDirectory, defaultLogDirectory),
+		KillMode:              s.Option.string(optionKillMode, ""),
+		KillSignal:            s.Option.string(optionKillSignal, ""),
+		TimeoutStopSec:        s.Option.string(optionTimeoutStopSec, ""),
+		EnvFile:               s.envFilePath(),
+		StartLimitBurst:       s.Option.int(OptionStartLimitBurst, 10),
+		StartLimitIntervalSec: s.Option.int(OptionStartLimitIntervalSec, 5),
 	}
 
 	err = s.template().Execute(f, to)
@@ -358,8 +364,8 @@ ConditionFileIsExecutable={{.Path|cmdEscape}}
 {{- end}}
 
 [Service]
-StartLimitInterval=5
-StartLimitBurst=10
+{{if gt .StartLimitIntervalSec 0}}StartLimitIntervalSec={{.StartLimitIntervalSec}}{{end}}
+{{if gt .StartLimitBurst 0}}StartLimitBurst={{.StartLimitBurst}}{{end}}
 ExecStart={{.Path|cmdEscape}}{{range .Arguments}} {{.|cmd}}{{end}}
 {{if .ChRoot}}RootDirectory={{.ChRoot|cmd}}{{end}}
 {{if .WorkingDirectory}}WorkingDirectory={{.WorkingDirectory|cmdEscape}}{{end}}
@@ -373,11 +379,12 @@ StandardError=file:{{.LogDirectory}}/{{.Name}}.err
 {{if gt .LimitNOFILE -1 }}LimitNOFILE={{.LimitNOFILE}}{{end}}
 {{if .Restart}}Restart={{.Restart}}{{end}}
 {{if .SuccessExitStatus}}SuccessExitStatus={{.SuccessExitStatus}}{{end}}
-{{if .RestartSec}}RestartSec={{.RestartSec}}{{end}}
+{{if .RestartSecOption}}RestartSec={{.RestartSecOption}}{{else if gt .Config.Timeout.Restart 0}}RestartSec={{.Config.Timeout.Restart.Seconds}}{{else if .RestartSecDefault}}RestartSec={{.RestartSecDefault}}{{end}}
 {{if .EnvFile}}EnvironmentFile=-{{.EnvFile}}{{end}}
 {{if .KillMode }}KillMode={{.KillMode}}{{end}}
 {{if .KillSignal }}KillSignal={{.KillSignal}}{{end}}
-{{if .TimeoutStopSec }}TimeoutStopSec={{.TimeoutStopSec}}{{end}}
+{{if .TimeoutStopSec }}TimeoutStopSec={{.TimeoutStopSec}}{{else if gt .Config.Timeout.Stop 0}}TimeoutStopSec={{.Config.Timeout.Stop.Seconds}}{{end}}
+{{if gt .Config.Timeout.Start 0}}TimeoutStartSec={{.Config.Timeout.Start.Seconds}}{{end}}
 
 {{range $k, $v := .EnvVars -}}
 Environment={{$k}}={{$v}}

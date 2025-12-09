@@ -482,9 +482,9 @@ func (ws *windowsService) Install() error {
 		return err
 	}
 	if onFailure := ws.Option.string(OnFailure, ""); onFailure != "" {
-		var delay = 1 * time.Second
-		if d, err := time.ParseDuration(ws.Option.string(OnFailureDelayDuration, "1s")); err == nil {
-			delay = d
+		delay, err := ws.parseFailureDelay()
+		if err != nil {
+			return err
 		}
 		var actionType int
 		switch onFailure {
@@ -525,6 +525,44 @@ func (ws *windowsService) Install() error {
 		}
 	}
 	return nil
+}
+
+func (ws *windowsService) parseFailureDelay() (time.Duration, error) {
+	if raw, ok := ws.Option[OptionOnFailureDelay]; ok {
+		switch v := raw.(type) {
+		case time.Duration:
+			if v < 0 {
+				return 0, fmt.Errorf("OnFailureDelay 不能为负值: %v", v)
+			}
+			return v, nil
+		case int:
+			if v < 0 {
+				return 0, fmt.Errorf("OnFailureDelay 不能为负值: %d", v)
+			}
+			return time.Duration(v) * time.Second, nil
+		case string:
+			d, err := time.ParseDuration(v)
+			if err != nil {
+				return 0, fmt.Errorf("OnFailureDelay 解析失败，期望 time.Duration 字符串: %w", err)
+			}
+			if d < 0 {
+				return 0, fmt.Errorf("OnFailureDelay 不能为负值: %v", d)
+			}
+			return d, nil
+		default:
+			return 0, fmt.Errorf("OnFailureDelay 类型不支持: %T", v)
+		}
+	}
+
+	delay := time.Second
+	if d, err := time.ParseDuration(ws.Option.string(OnFailureDelayDuration, "1s")); err == nil {
+		if d < 0 {
+			return 0, fmt.Errorf("OnFailureDelayDuration 不能为负值: %v", d)
+		}
+		delay = d
+	}
+
+	return delay, nil
 }
 
 func (ws *windowsService) Uninstall() error {
@@ -634,7 +672,17 @@ func (ws *windowsService) Start() error {
 		return err
 	}
 	defer s.Close()
-	return s.Start()
+	if err := s.Start(); err != nil {
+		return err
+	}
+
+	if ws.Timeout.Start > 0 {
+		if err := ws.waitForStart(s, ws.Timeout.Start); err != nil {
+			return err
+		}
+	}
+
+	return nil
 }
 
 func (ws *windowsService) Stop() error {
@@ -674,7 +722,16 @@ func (ws *windowsService) Restart() error {
 	return s.Start()
 }
 
-func (ws *windowsService) stopWait(s *mgr.Service) error {
+type winServiceController interface {
+	Control(svc.Cmd) (svc.Status, error)
+	Query() (svc.Status, error)
+}
+
+type winStatusQuerier interface {
+	Query() (svc.Status, error)
+}
+
+func (ws *windowsService) stopWait(s winServiceController) error {
 	// First stop the service. Then wait for the service to
 	// actually stop before starting it.
 	status, err := s.Control(svc.Stop)
@@ -682,10 +739,14 @@ func (ws *windowsService) stopWait(s *mgr.Service) error {
 		return err
 	}
 
-	timeDuration := time.Millisecond * 50
+	pollInterval := 50 * time.Millisecond
+	stopTimeout := ws.Timeout.Stop
+	if stopTimeout <= 0 {
+		stopTimeout = 20 * time.Second
+	}
 
-	timeout := time.After(getStopTimeout() + (timeDuration * 2))
-	tick := time.NewTicker(timeDuration)
+	timeout := time.After(stopTimeout + (pollInterval * 2))
+	tick := time.NewTicker(pollInterval)
 	defer tick.Stop()
 
 	for status.State != svc.Stopped {
@@ -693,13 +754,38 @@ func (ws *windowsService) stopWait(s *mgr.Service) error {
 		case <-tick.C:
 			status, err = s.Query()
 			if err != nil {
-				return err
+				return fmt.Errorf("query service status failed during stop wait: %w", err)
 			}
 		case <-timeout:
-			return fmt.Errorf("service stop timeout after %v", getStopTimeout()) // 超时立即返回，避免死循环
+			return fmt.Errorf("service stop timeout after %v", stopTimeout) // 超时立即返回，避免死循环
 		}
 	}
 	return nil
+}
+
+func (ws *windowsService) waitForStart(s winStatusQuerier, timeout time.Duration) error {
+	pollInterval := 50 * time.Millisecond
+	timeoutCh := time.After(timeout + (pollInterval * 2))
+	tick := time.NewTicker(pollInterval)
+	defer tick.Stop()
+
+	for {
+		select {
+		case <-tick.C:
+			status, err := s.Query()
+			if err != nil {
+				return fmt.Errorf("query service status failed during start wait: %w", err)
+			}
+			switch status.State {
+			case svc.Running:
+				return nil
+			case svc.Stopped:
+				return fmt.Errorf("service stopped while waiting to reach running state")
+			}
+		case <-timeoutCh:
+			return fmt.Errorf("service start timeout after %v", timeout)
+		}
+	}
 }
 
 // getStopTimeout fetches the time before windows will kill the service.

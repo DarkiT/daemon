@@ -331,9 +331,16 @@ var launchdConfig = `<?xml version="1.0" encoding="UTF-8"?>
 	<key>RootDirectory</key>
 	<string>{{html .ChRoot}}</string>
 	{{- end}}
-	{{- if .ExitTimeOut}}
+	{{- if gt .Config.Timeout.Stop 0}}
+	<key>ExitTimeOut</key>
+	<integer>{{printf "%.0f" .Config.Timeout.Stop.Seconds}}</integer>
+	{{- else if .ExitTimeOut}}
 	<key>ExitTimeOut</key>
 	<integer>{{.ExitTimeOut}}</integer>
+	{{- end}}
+	{{- if gt .Config.Timeout.Restart 0}}
+	<key>ThrottleInterval</key>
+	<integer>{{printf "%.0f" .Config.Timeout.Restart.Seconds}}</integer>
 	{{- end}}
 	<key>RunAtLoad</key>
 	<{{bool .RunAtLoad}}/>

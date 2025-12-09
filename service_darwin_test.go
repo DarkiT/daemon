@@ -11,6 +11,7 @@ import (
 	"bytes"
 	"testing"
 	"text/template"
+	"time"
 
 	"github.com/google/go-cmp/cmp"
 )
@@ -52,6 +53,7 @@ func TestDarwinLaunchdRender(t *testing.T) {
 		cm["WorkingDirectory"] = cfg.WorkingDirectory
 		cm["StandardOutPath"] = "/var/log/" + cfg.Name + ".out.log"
 		cm["StandardErrorPath"] = "/var/log/" + cfg.Name + ".err.log"
+		cm["Config"] = cfg
 
 		tmpl := template.Must(template.New("").Funcs(functions).Parse(launchdConfig))
 		var buf bytes.Buffer
@@ -78,13 +80,30 @@ func TestDarwinLaunchdRender(t *testing.T) {
 			plist: makePlist(makeConfig(nil), nil),
 		},
 		{
-			name: "with ExitTimeOut",
-			cfg: makeConfig(map[string]interface{}{
-				"ExitTimeOut": 30,
-			}),
-			plist: makePlist(makeConfig(nil), map[string]interface{}{
-				"ExitTimeOut": 30,
-			}),
+			name: "with Timeout.Stop",
+			cfg: func() *Config {
+				cfg := makeConfig(nil)
+				cfg.Timeout.Stop = 30 * time.Second
+				return cfg
+			}(),
+			plist: func() string {
+				cfg := makeConfig(nil)
+				cfg.Timeout.Stop = 30 * time.Second
+				return makePlist(cfg, nil)
+			}(),
+		},
+		{
+			name: "with Timeout.Restart",
+			cfg: func() *Config {
+				cfg := makeConfig(nil)
+				cfg.Timeout.Restart = 45 * time.Second
+				return cfg
+			}(),
+			plist: func() string {
+				cfg := makeConfig(nil)
+				cfg.Timeout.Restart = 45 * time.Second
+				return makePlist(cfg, nil)
+			}(),
 		},
 	}
 
