@@ -1,0 +1,102 @@
+# 迁移指南：v1.x → v2.x
+
+本指南列出从 v1.x 升级到 v2.x 时的破坏性变更、迁移步骤、常见场景示例与故障排查，确保平滑升级。
+
+## 1. 从 v1.x 迁移到 v2.x
+
+- 依赖声明改进：`Config.StructuredDeps` 成为首选，存在时会覆盖旧的 `Dependencies`。含 `"After="` 等整行 systemd 语法的旧写法在启用 `StructuredDeps` 时会被忽略并打印警告，需要手动迁移。
+- 依赖语义差异：`StructuredDeps` 将依赖拆分为 `Name`+`Type(after/before/require/want)`，跨平台映射到 systemd/OpenRC/Windows，避免平台特定语法泄漏。
+- Windows 停止超时：`Stop` 超时统一由 `Config.Timeout.Stop` 控制，默认 20s；超时将立即报错（`service stop timeout after ...`），不再静默等待注册表的 `WaitToKillServiceTimeout`。若旧版本依赖更长的关闭时间，需要显式设置。
+
+### Dependencies → StructuredDeps 迁移示例
+
+**旧版（v1.x）**
+
+```go
+cfg := &service.Config{
+    Name: "demo",
+    Dependencies: []string{
+        "After=network.target",
+        "postgres.service",
+    },
+}
+```
+
+**新版（v2.x）**
+
+```go
+cfg := &service.Config{
+    Name: "demo",
+    StructuredDeps: []service.Dependency{
+        {Name: "network.target", Type: service.DependencyAfter},
+        {Name: "postgres.service", Type: service.DependencyRequire},
+    },
+}
+// 如需兼容未迁移代码，可保留 Dependencies，但同名条目不会再覆盖 StructuredDeps。
+```
+
+### Windows stopWait 超时调整示例
+
+```go
+cfg := &service.Config{
+    Name: "win-demo",
+    Timeout: service.TimeoutConfig{
+        Stop: 45 * time.Second, // 需要超过默认 20s 时显式设置
+    },
+}
+```
+
+## 2. 迁移检查清单
+
+- 代码：检查所有 `Config{Dependencies: ...}`，用 `StructuredDeps` 替换含 `=` 的条目；确认钩子与超时配置使用了新的字段/常量。
+- 配置：systemd/Upstart/OpenRC 模板自定义脚本如依赖旧语法，更新为结构化依赖或保持单独模板；Windows 如需长时间停止，设置 `Timeout.Stop`。
+- 测试：
+  - 运行 `go test ./...` 验证模板与超时逻辑。
+  - Windows 上手动验证长时间停止服务可按期望超时或完成。
+  - Linux 上生成 unit/service 文件，确认依赖行变为 `After/Before/Requires/Wants`。
+
+## 3. 常见迁移场景
+
+- 简单依赖迁移
+
+```go
+// v1.x
+Dependencies: []string{"After=network-online.target", "syslog.target"}
+
+// v2.x
+StructuredDeps: []service.Dependency{
+    {Name: "network-online.target", Type: service.DependencyAfter},
+    {Name: "syslog.target", Type: service.DependencyRequire},
+}
+```
+
+- 超时配置添加
+
+```go
+Timeout: service.TimeoutConfig{
+    Start:   30 * time.Second, // 防止启动卡死
+    Stop:    45 * time.Second, // Windows/systemd 停止等待上限
+    Restart: 10 * time.Second, // systemd/Upstart 重启间隔
+}
+```
+
+- 钩子配置（保持平台语义清晰）
+
+```go
+Option: service.KeyValue{
+    service.OptionExecStartPre:  []string{"/usr/bin/env precheck"},
+    service.OptionExecStartPost: []string{"/usr/bin/env ready"},
+    service.OptionExecStopPost:  []string{"/usr/bin/env cleanup"},
+    service.OptionOnFailureUnit: "notify-admin.service", // systemd 专用
+}
+```
+
+## 4. 故障排查
+
+- 提示 “使用了旧的 Dependencies 格式（含 '='）”：移除 `After=`/`Requires=` 等整行字符串，改用 `StructuredDeps`，或删除重复的旧条目。
+- 停止时报错 “service stop timeout after 20s”：将 `Timeout.Stop` 调大，或检查服务关闭钩子/长连接释放；必要时在业务代码中缩短关停路径。
+- 依赖未生效：确认每个 `Dependency` 指定了 `Name` 且 `Type` 合法；重复依赖会被去重，需检查大小写与服务名拼写。
+- 钩子未执行：systemd 场景下确保钩子命令可执行；Windows 需使用 `OptionOnFailure` 系列而非 `OptionOnFailureUnit`。
+
+> 风险提示：迁移后，结构化依赖是跨平台映射的单一来源，误填类型可能导致启动顺序变化；Windows 停止超时严格化可能暴露此前被忽略的清理问题，建议先在测试环境调大 `Timeout.Stop` 并观察日志。
+

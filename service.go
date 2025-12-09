@@ -11,7 +11,7 @@
 // It also can be used to detect how a program is called, from an interactive
 // terminal or from a service manager.
 //
-// Examples in the example/ folder.
+// Basic usage示例（最小化）：
 //
 //	package main
 //
@@ -59,6 +59,30 @@
 //			logger.Error(err)
 //		}
 //	}
+//
+// 高级示例（结构化依赖、超时及跨平台日志配置）：
+//
+//	import "time"
+//
+//	func buildConfig() *service.Config {
+//		return &service.Config{
+//			Name: "myapp",
+//			StructuredDeps: []service.Dependency{
+//				{Name: "network.target", Type: service.DependencyAfter}, // systemd/launchd 会等待网络
+//				{Name: "postgresql", Type: service.DependencyRequire},   // Windows/Systemd 映射为硬依赖
+//			},
+//			Timeout: service.TimeoutConfig{ // 0 使用各平台默认
+//				Start:   30 * time.Second,
+//				Stop:    20 * time.Second,
+//				Restart: 5 * time.Second,
+//			},
+//		}
+//	}
+//
+// Linux 下可使用 GenerateLogrotateConfig 写入 /etc/logrotate.d/myapp，
+// systemd 可将 GenerateSystemdJournalConfig 输出放到 /etc/systemd/journald.conf.d/，
+// Windows 则可用 GenerateWindowsEventLogConfig 输出的 PowerShell 注册事件源。
+// 平台未使用的配置安全忽略。
 package service // import "github.com/kardianos/service"
 
 import (
@@ -152,17 +176,17 @@ const (
 	StatusStopped
 )
 
-// StructuredDeps 提供跨平台的结构化依赖管理。
+// StructuredDeps 提供跨平台的结构化依赖管理，优先于字符串形式的 Dependencies。
 //
-// 优先级：StructuredDeps > Dependencies
+// 优先级：StructuredDeps > Dependencies。
 //
 // 平台支持：
-//   - Windows: 完整支持（映射到 SCM Dependencies）
-//   - systemd: 完整支持（After/Before/Requires/Wants）
-//   - OpenRC: 完整支持（need/use/before）
-//   - upstart: 部分支持（start on）
-//   - sysv: 部分支持（LSB 标签）
-//   - launchd: 实验性（轮询等待）
+//   - Windows: 完整支持（映射到 SCM Dependencies）。
+//   - systemd: 完整支持（After/Before/Requires/Wants）。
+//   - OpenRC: 完整支持（need/use/before）。
+//   - upstart: 部分支持（start on）。
+//   - sysv: 部分支持（LSB 标签）。
+//   - launchd: 实验性（轮询等待）。
 //
 // 示例：
 //
@@ -173,27 +197,29 @@ const (
 //	        {Name: "postgresql", Type: service.DependencyRequire},
 //	    },
 //	}
+//
+// DependencyType 描述依赖关系在不同平台上的语义映射，缺省值视为 DependencyAfter。
 type DependencyType string
 
 const (
-	// DependencyAfter 表示软顺序依赖（服务应在指定服务之后启动）
+	// DependencyAfter 表示软顺序依赖，常映射为 systemd/launchd After 或 Windows 服务依赖。
 	DependencyAfter DependencyType = "after"
-	// DependencyBefore 表示服务应在指定服务之前启动
+	// DependencyBefore 表示当前服务需在目标服务之前启动，映射为 systemd Before。
 	DependencyBefore DependencyType = "before"
-	// DependencyRequire 表示硬依赖（必需服务，不可用则失败）
+	// DependencyRequire 表示硬依赖，目标服务不可用时当前服务启动失败，映射为 systemd Requires 或 Windows SCM 依赖。
 	DependencyRequire DependencyType = "require"
-	// DependencyWant 表示推荐依赖（可缺省）
+	// DependencyWant 表示推荐依赖，目标缺失时继续启动，映射为 systemd Wants。
 	DependencyWant DependencyType = "want"
 )
 
-// Dependency 定义结构化依赖
+// Dependency 定义结构化依赖项，Name 为目标服务名，Type 控制顺序/强度。
 type Dependency struct {
 	Name string         // 依赖服务名称
 	Type DependencyType // 依赖类型
 }
 
-// TimeoutConfig 定义服务启动、停止和重启的超时配置。
-// 0 值表示使用平台默认超时时间。
+// TimeoutConfig 定义服务启动、停止和重启的超时配置，0 值表示使用平台默认。
+// Start/Stop 适用于所有平台；Restart 仅 systemd/upstart 支持，用于控制重启窗口间隔。
 type TimeoutConfig struct {
 	Start   time.Duration // 启动超时时间（0=使用平台默认）
 	Stop    time.Duration // 停止超时时间（0=使用平台默认）
@@ -222,7 +248,8 @@ type Config struct {
 	//     the generated service config file, will not check their correctness.
 	Dependencies []string
 
-	// StructuredDeps 提供跨平台的结构化依赖管理，优先于 Dependencies。
+	// StructuredDeps 使用 Dependency 定义跨平台依赖，优先于 Dependencies；空 Type 视为 DependencyAfter，
+	// Windows/systemd/OpenRC 完整支持，sysv/upstart/launchd 会忽略不支持的类型。
 	StructuredDeps []Dependency
 
 	// The following fields are not supported on Windows.
@@ -234,7 +261,7 @@ type Config struct {
 
 	EnvVars map[string]string
 
-	// Timeout 定义服务启动、停止和重启的超时配置
+	// Timeout 配置启动、停止、重启的超时；0 使用平台默认，Restart 仅 systemd/upstart 生效。
 	Timeout TimeoutConfig
 
 	// AllowSudoFallback 仅在缺少 start-stop-daemon 等降权能力时使用 su，默认 false 保持历史行为。
@@ -713,7 +740,8 @@ func Control(s Service, action string) error {
 	return nil
 }
 
-// GenerateLogrotateConfig 生成 logrotate 配置样板，可直接写入 /etc/logrotate.d/<name>。
+// GenerateLogrotateConfig 返回 logrotate 配置片段，可直接写入 /etc/logrotate.d/<name>。
+// 参数 name 用于推导默认日志路径（/var/log/<name>.log），logPath 留空时采用默认；仅 Linux/Unix 使用，其他平台可安全忽略。
 func GenerateLogrotateConfig(name, logPath string) string {
 	path := strings.TrimSpace(logPath)
 	if path == "" {
@@ -735,6 +763,7 @@ func GenerateLogrotateConfig(name, logPath string) string {
 }
 
 // GenerateSystemdJournalConfig 生成 systemd journald 的 drop-in 片段，放置于 /etc/systemd/journald.conf.d/<name>.conf。
+// 参数 name 作为日志目录名（默认 "service"），仅 systemd 上生效，非 systemd 平台调用后输出可忽略。
 func GenerateSystemdJournalConfig(name string) string {
 	journalName := strings.TrimSpace(name)
 	if journalName == "" {
@@ -753,7 +782,8 @@ Compress=yes
 `, journalName)
 }
 
-// GenerateWindowsEventLogConfig 生成注册 Windows EventLog 源的 PowerShell 示例。
+// GenerateWindowsEventLogConfig 返回注册 Windows EventLog 源的 PowerShell 示例。
+// 参数 name 为日志名称（默认 Application），source 为空时回退为 name；仅 Windows 有意义。
 func GenerateWindowsEventLogConfig(name, source string) string {
 	logName := strings.TrimSpace(name)
 	if logName == "" {
