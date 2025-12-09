@@ -79,7 +79,7 @@ func init() { //nolint:gochecknoinits
 			new: newRCSService,
 		},
 		linuxSystemService{
-			name:   "unix-systemv",
+			name:   "linux-systemv",
 			detect: func() bool { return true },
 			interactive: func() bool {
 				is, _ := isInteractive()

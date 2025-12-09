@@ -40,12 +40,13 @@ func newProcdService(i Interface, platform string, c *Config) (Service, error) {
 }
 
 func (p *procd) template() *template.Template {
+	functions := getTemplateFunctions()
 	customScript := p.Option.string(optionSysvScript, "")
 
 	if customScript != "" {
-		return template.Must(template.New("").Funcs(tf).Parse(customScript))
+		return template.Must(template.New("").Funcs(functions).Parse(customScript))
 	}
-	return template.Must(template.New("").Funcs(tf).Parse(procdScript))
+	return template.Must(template.New("").Funcs(functions).Parse(procdScript))
 }
 
 func (p *procd) Install() error {
