@@ -695,6 +695,66 @@ func Control(s Service, action string) error {
 	return nil
 }
 
+// GenerateLogrotateConfig 生成 logrotate 配置样板，可直接写入 /etc/logrotate.d/<name>。
+func GenerateLogrotateConfig(name, logPath string) string {
+	path := strings.TrimSpace(logPath)
+	if path == "" {
+		path = fmt.Sprintf("/var/log/%s.log", name)
+	}
+
+	return fmt.Sprintf(`%s {
+	daily
+	rotate 7
+	missingok
+	notifempty
+	compress
+	delaycompress
+	copytruncate
+	dateext
+	dateformat -%%Y%%m%%d
+	create 0640 root adm
+}`, path)
+}
+
+// GenerateSystemdJournalConfig 生成 systemd journald 的 drop-in 片段，放置于 /etc/systemd/journald.conf.d/<name>.conf。
+func GenerateSystemdJournalConfig(name string) string {
+	journalName := strings.TrimSpace(name)
+	if journalName == "" {
+		journalName = "service"
+	}
+
+	return fmt.Sprintf(`[Journal]
+# 持久化存储，日志落到 /var/log/journal/%s
+Storage=persistent
+
+# 存储上限和保留期
+SystemMaxUse=1G
+SystemKeepFree=10%%
+MaxRetentionSec=2592000
+Compress=yes
+`, journalName)
+}
+
+// GenerateWindowsEventLogConfig 生成注册 Windows EventLog 源的 PowerShell 示例。
+func GenerateWindowsEventLogConfig(name, source string) string {
+	logName := strings.TrimSpace(name)
+	if logName == "" {
+		logName = "Application"
+	}
+	logSource := strings.TrimSpace(source)
+	if logSource == "" {
+		logSource = logName
+	}
+
+	return fmt.Sprintf(`# 以管理员身份在 PowerShell 执行，先注册日志源
+New-EventLog -LogName "%s" -Source "%s"
+Limit-EventLog -LogName "%s" -MaximumSize 20MB -OverflowAction OverwriteAsNeeded
+
+# 写入测试日志
+Write-EventLog -LogName "%s" -Source "%s" -EntryType Information -EventId 1000 -Message "Service started"
+`, logName, logSource, logName, logName, logSource)
+}
+
 // Logger writes to the system log.
 type Logger interface {
 	Error(v ...interface{}) error

@@ -7,7 +7,11 @@ package main
 
 import (
 	"flag"
+	"fmt"
 	"log"
+	"os"
+	"path/filepath"
+	"sync"
 	"time"
 
 	"github.com/kardianos/service" //nolint:depguard
@@ -15,6 +19,19 @@ import (
 
 var logger service.Logger               //nolint:gochecknoglobals
 var logTickerDuration = 2 * time.Second //nolint:gochecknoglobals
+var loggerMu sync.RWMutex               //nolint:gochecknoglobals
+
+func setLogger(l service.Logger) {
+	loggerMu.Lock()
+	logger = l
+	loggerMu.Unlock()
+}
+
+func getLogger() service.Logger {
+	loggerMu.RLock()
+	defer loggerMu.RUnlock()
+	return logger
+}
 
 // Program structures.
 //
@@ -25,10 +42,11 @@ type program struct {
 
 //nolint:errcheck
 func (p *program) Start(_ service.Service) error {
+	l := getLogger()
 	if service.Interactive() {
-		logger.Info("Running in terminal.")
+		l.Info("Running in terminal.")
 	} else {
-		logger.Info("Running under service manager.")
+		l.Info("Running under service manager.")
 	}
 	p.exit = make(chan struct{})
 
@@ -39,12 +57,13 @@ func (p *program) Start(_ service.Service) error {
 
 //nolint:errcheck,unparam
 func (p *program) run() error {
-	logger.Infof("I'm running %v.", service.Platform())
+	l := getLogger()
+	l.Infof("I'm running %v.", service.Platform())
 	ticker := time.NewTicker(logTickerDuration)
 	for {
 		select {
 		case tm := <-ticker.C:
-			logger.Infof("Still running at %v...", tm)
+			l.Infof("Still running at %v...", tm)
 		case <-p.exit:
 			ticker.Stop()
 			return nil
@@ -55,7 +74,7 @@ func (p *program) run() error {
 //nolint:errcheck
 func (p *program) Stop(_ service.Service) error {
 	// Any work in Stop should be quick, usually a few seconds at most.
-	logger.Info("I'm Stopping!")
+	getLogger().Info("I'm Stopping!")
 	close(p.exit)
 	return nil
 }
@@ -69,6 +88,7 @@ func (p *program) Stop(_ service.Service) error {
 //	Run the service.
 func main() {
 	svcFlag := flag.String("service", "", "Control the system service.")
+	emitConfigDir := flag.String("emit-config", "", "将日志配置模板写入目录后退出。")
 	flag.Parse()
 
 	options := make(service.KeyValue)
@@ -91,10 +111,11 @@ func main() {
 		log.Fatal(err)
 	}
 	errs := make(chan error, 5)
-	logger, err = s.Logger(errs)
+	l, err := s.Logger(errs)
 	if err != nil {
 		log.Fatal(err)
 	}
+	setLogger(l)
 
 	go func() {
 		for {
@@ -116,8 +137,29 @@ func main() {
 		}
 		return
 	}
+
+	if *emitConfigDir != "" {
+		if err := os.MkdirAll(*emitConfigDir, 0o755); err != nil {
+			log.Fatal(err)
+		}
+
+		files := map[string]string{
+			"logrotate.conf":       service.GenerateLogrotateConfig(svcConfig.Name, "/var/log/go-service-example.log"),
+			"journald.conf":        service.GenerateSystemdJournalConfig(svcConfig.Name),
+			"windows-eventlog.ps1": service.GenerateWindowsEventLogConfig("Application", svcConfig.DisplayName),
+		}
+
+		for name, content := range files {
+			path := filepath.Join(*emitConfigDir, name)
+			if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+				log.Fatal(err)
+			}
+			fmt.Printf("写入 %s\n", path)
+		}
+		return
+	}
 	err = s.Run()
 	if err != nil {
-		_ = logger.Error(err)
+		_ = getLogger().Error(err)
 	}
 }

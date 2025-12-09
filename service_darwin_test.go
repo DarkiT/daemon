@@ -50,6 +50,7 @@ func TestDarwinLaunchdRender(t *testing.T) {
 		cm[optionRunAtLoad] = optionRunAtLoadDefault
 		cm["Name"] = cfg.Name
 		cm["Path"] = cfg.Executable
+		cm["ProgramArguments"] = append([]string{cfg.Executable}, cfg.Arguments...)
 		cm["WorkingDirectory"] = cfg.WorkingDirectory
 		cm["StandardOutPath"] = "/var/log/" + cfg.Name + ".out.log"
 		cm["StandardErrorPath"] = "/var/log/" + cfg.Name + ".err.log"

@@ -48,7 +48,7 @@ func setupStubSystem() {
 
 func setupLogger() {
 	loggerOnce.Do(func() {
-		logger = service.ConsoleLogger
+		setLogger(service.ConsoleLogger)
 	})
 }
 
