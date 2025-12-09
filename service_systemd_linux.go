@@ -175,6 +175,9 @@ func (s *systemd) Install() error {
 		LogOutput            bool
 		LogDirectory         string
 		RestartSec           string
+		KillMode             string
+		KillSignal           string
+		TimeoutStopSec       string
 	}{
 		s.Config,
 		path,
@@ -187,6 +190,9 @@ func (s *systemd) Install() error {
 		s.Option.bool(optionLogOutput, optionLogOutputDefault),
 		s.Option.string(optionLogDirectory, defaultLogDirectory),
 		s.Option.string(optionRestartSec, "120s"),
+		s.Option.string(optionKillMode, ""),
+		s.Option.string(optionKillSignal, ""),
+		s.Option.string(optionTimeoutStopSec, ""),
 	}
 
 	err = s.template().Execute(f, to)
@@ -327,6 +333,9 @@ StandardError=file:{{.LogDirectory}}/{{.Name}}.err
 {{if .SuccessExitStatus}}SuccessExitStatus={{.SuccessExitStatus}}{{end}}
 {{if .RestartSec}}RestartSec={{.RestartSec}}{{end}}
 EnvironmentFile=-/etc/sysconfig/{{.Name}}
+{{if .KillMode }}KillMode={{.KillMode}}{{end}}
+{{if .KillSignal }}KillSignal={{.KillSignal}}{{end}}
+{{if .TimeoutStopSec }}TimeoutStopSec={{.TimeoutStopSec}}{{end}}
 
 {{range $k, $v := .EnvVars -}}
 Environment={{$k}}={{$v}}
