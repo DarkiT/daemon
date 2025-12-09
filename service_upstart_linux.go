@@ -176,6 +176,11 @@ func (s *upstart) Install() error {
 		s.Option.string(optionLogDirectory, defaultLogDirectory),
 	}
 
+	s.Config.warnUnsupportedStructuredDeps(ConsoleLogger, "upstart", map[DependencyType]bool{
+		DependencyAfter:   true,
+		DependencyRequire: true,
+	})
+
 	return s.template().Execute(f, to)
 }
 
@@ -255,7 +260,19 @@ const upstartScript = `# {{.Description}}
 {{if .HasKillStanza}}kill signal INT{{end}}
 {{if .ChRoot}}chroot {{.ChRoot}}{{end}}
 {{if .WorkingDirectory}}chdir {{.WorkingDirectory}}{{end}}
+{{range $k, $v := .EnvVars -}}
+env {{$k}}={{$v|shquote}}
+{{end -}}
+{{- $deps := .Config.GroupDependenciesByType -}}
+{{- if .Config.StructuredDeps}}
+{{- if or $deps.after $deps.require}}
+start on ({{range $i, $dep := concat $deps.after $deps.require}}{{if $i}} and {{end}}started {{$dep}}{{end}})
+{{- else}}
 start on filesystem or runlevel [2345]
+{{- end}}
+{{- else}}
+start on filesystem or runlevel [2345]
+{{- end}}
 stop on runlevel [!2345]
 
 {{if and .UserName .HasSetUIDStanza}}setuid {{.UserName}}{{end}}
@@ -277,12 +294,6 @@ script
 	stderr_log="{{.LogDirectory}}/{{.Name}}.err"
 	{{end}}
 
-	if [ -f "/etc/sysconfig/{{.Name}}" ]; then
-		set -a
-		source /etc/sysconfig/{{.Name}}
-		set +a
-	fi
-
-	exec {{if and .UserName (not .HasSetUIDStanza)}}sudo -E -u {{.UserName}} {{end}}{{.Path}}{{range .Arguments}} {{.|cmd}}{{end}}{{if .LogOutput}} >> $stdout_log 2>> $stderr_log{{end}}
+	exec {{if and .UserName (not .HasSetUIDStanza)}}su -p -s /bin/sh -c "{{shcmd .Path .Arguments}}" {{.UserName}} {{else}}{{.Path}}{{range .Arguments}} {{.|cmd}}{{end}}{{end}}{{if .LogOutput}} >> $stdout_log 2>> $stderr_log{{end}}
 end script
 `

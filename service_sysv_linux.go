@@ -116,6 +116,13 @@ func (s *sysv) Install() error {
 		s.Option.string(optionLogDirectory, defaultLogDirectory),
 	}
 
+	s.Config.warnUnsupportedStructuredDeps(ConsoleLogger, "sysv", map[DependencyType]bool{
+		DependencyAfter:   true,
+		DependencyBefore:  true,
+		DependencyRequire: true,
+		DependencyWant:    true,
+	})
+
 	err = s.template().Execute(f, to)
 	if err != nil {
 		return err
@@ -212,7 +219,8 @@ func (s *sysv) Restart() error {
 }
 
 //nolint:dupword
-const sysvScript = `#!/bin/sh
+const sysvScript = `{{- $deps := .Config.GroupDependenciesByType -}}
+#!/bin/sh
 # For RedHat and cousins:
 # chkconfig: - 99 01
 # description: {{.Description}}
@@ -220,7 +228,11 @@ const sysvScript = `#!/bin/sh
 
 ### BEGIN INIT INFO
 # Provides:          {{.Path}}
-# Required-Start:
+# Required-Start: {{join $deps.require " "}}
+# Should-Start: {{join (concat $deps.after $deps.want) " "}}
+{{- if $deps.before}}
+# X-Start-Before: {{join $deps.before " "}}
+{{- end}}
 # Required-Stop:
 # Default-Start:     2 3 4 5
 # Default-Stop:      0 1 6
@@ -230,13 +242,15 @@ const sysvScript = `#!/bin/sh
 
 cmd="{{.Path}}{{range .Arguments}} {{.|cmd}}{{end}}"
 
+user_name="{{.UserName}}"
+
 name=$(basename $(readlink -f $0))
 pid_file="/var/run/$name.pid"
 stdout_log="{{.LogDirectory}}/$name.log"
 stderr_log="{{.LogDirectory}}/$name.err"
 
 {{range $k, $v := .EnvVars -}}
-export {{$k}}={{$v}}
+export {{$k}}={{$v|shquote}}
 {{end -}}
 
 [ -e /etc/sysconfig/$name ] && . /etc/sysconfig/$name
@@ -256,8 +270,23 @@ case "$1" in
         else
             echo "Starting $name"
             {{if .WorkingDirectory}}cd '{{.WorkingDirectory}}'{{end}}
-            $cmd >> "$stdout_log" 2>> "$stderr_log" &
-            echo $! > "$pid_file"
+			if [ -n "$user_name" ]; then
+				if command -v start-stop-daemon >/dev/null 2>&1; then
+					start-stop-daemon --start --background --make-pidfile --pidfile "$pid_file" --chuid "$user_name"{{if .WorkingDirectory}} --chdir '{{.WorkingDirectory}}'{{end}} --startas /bin/sh -- -c "$cmd >> \"$stdout_log\" 2>> \"$stderr_log\""
+{{if .AllowSudoFallback}}
+				elif command -v su >/dev/null 2>&1; then
+					child_pid=$(su -p -s /bin/sh -c "$cmd >> \"$stdout_log\" 2>> \"$stderr_log\" & echo \\\$!" "$user_name")
+					echo "$child_pid" > "$pid_file"
+{{end}}
+                else
+                    echo "Warning: start-stop-daemon not found; running as root" >&2
+                    $cmd >> "$stdout_log" 2>> "$stderr_log" &
+                    echo $! > "$pid_file"
+                fi
+            else
+                $cmd >> "$stdout_log" 2>> "$stderr_log" &
+                echo $! > "$pid_file"
+            fi
             if ! is_running; then
                 echo "Unable to start, see $stdout_log and $stderr_log"
                 exit 1

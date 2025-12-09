@@ -205,12 +205,29 @@ func isInContainerCGroup(cgroupPath string) (bool, error) {
 }
 
 func getTemplateFunctions() map[string]interface{} {
-	return map[string]interface{}{
+	fns := map[string]interface{}{
 		"cmd": func(s string) string {
 			return `"` + strings.ReplaceAll(s, `"`, `\"`) + `"`
 		},
 		"cmdEscape": func(s string) string {
 			return strings.ReplaceAll(s, " ", `\x20`)
 		},
+		"shquote": shellQuote,
+		"shcmd": func(path string, args []string) string {
+			return shellCommand(path, args)
+		},
 	}
+
+	fns["join"] = func(items []string, sep string) string {
+		return strings.Join(items, sep)
+	}
+
+	fns["concat"] = func(a, b []string) []string {
+		out := make([]string, 0, len(a)+len(b))
+		out = append(out, a...)
+		out = append(out, b...)
+		return out
+	}
+
+	return fns
 }

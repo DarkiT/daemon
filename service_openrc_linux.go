@@ -238,17 +238,27 @@ command={{.Path|cmdEscape}}
 {{- if .Arguments }}
 command_args="{{range .Arguments}}{{.}} {{end}}"
 {{- end }}
+{{- if .UserName }}
+command_user="{{.UserName}}"
+{{- end }}
 name=$(basename $(readlink -f $command))
 supervise_daemon_args="--stdout {{.LogDirectory}}/${name}.log --stderr {{.LogDirectory}}/${name}.err"
 
 {{range $k, $v := .EnvVars -}}
-export {{$k}}={{$v}}
+export {{$k}}={{$v|shquote}}
 {{end -}}
 
-{{- if .Dependencies }}
+{{- if or .StructuredDeps .Dependencies }}
 depend() {
+{{- if .StructuredDeps}}
+{{- $deps := .GroupDependenciesByType}}
+{{- if $deps.require}}need {{join $deps.require " "}}{{end}}
+{{- if or $deps.after $deps.want}}use {{join (concat $deps.after $deps.want) " "}}{{end}}
+{{- if $deps.before}}before {{join $deps.before " "}}{{end}}
+{{- else if .Dependencies }}
 {{- range $i, $dep := .Dependencies}}
 {{"\t"}}{{$dep}}{{end}}
+{{- end}}
 }
 {{- end}}
 `

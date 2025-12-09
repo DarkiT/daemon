@@ -47,6 +47,27 @@ type windowsService struct {
 	stopStartErr error
 }
 
+type windowsServiceHandle interface {
+	Close() error
+}
+
+type windowsServiceManager interface {
+	OpenService(name string) (windowsServiceHandle, error)
+}
+
+type mgrServiceManager struct {
+	mgr *mgr.Mgr
+}
+
+func (m mgrServiceManager) OpenService(name string) (windowsServiceHandle, error) {
+	srv, err := m.mgr.OpenService(name)
+	if err != nil {
+		return nil, err
+	}
+
+	return srv, nil
+}
+
 // WindowsLogger allows using windows specific logging methods.
 type WindowsLogger struct {
 	ev   *eventlog.Log
@@ -361,6 +382,49 @@ func (ws *windowsService) setEnvironmentVariablesInRegistry() error {
 	return nil
 }
 
+// 将 StructuredDeps 转换为 Windows SCM 支持的 Dependencies 列表。
+// Windows 不区分依赖类型，DependencyBefore 会被跳过并输出警告。
+func (ws *windowsService) convertStructuredDeps() []string {
+	if len(ws.Config.StructuredDeps) == 0 {
+		return ws.Config.Dependencies
+	}
+
+	ws.Config.warnLegacyDependencies(ConsoleLogger)
+
+	deps := make([]string, 0, len(ws.Config.StructuredDeps))
+	for _, dep := range ws.Config.StructuredDeps {
+		depType := dep.Type
+		if depType == "" {
+			depType = DependencyAfter
+		}
+
+		if depType == DependencyBefore {
+			_ = ConsoleLogger.Warning("Windows 不支持 before 类型依赖: " + dep.Name)
+			continue
+		}
+
+		deps = append(deps, dep.Name)
+	}
+
+	return deps
+}
+
+// 校验依赖服务是否存在且可访问。
+func (ws *windowsService) validateDependencies(manager windowsServiceManager, deps []string) error {
+	for _, dep := range deps {
+		srv, err := manager.OpenService(dep)
+		if err != nil || srv == nil {
+			return fmt.Errorf("依赖服务 %s 不存在或无法访问: %w", dep, err)
+		}
+
+		if err := srv.Close(); err != nil {
+			return fmt.Errorf("关闭依赖服务 %s 失败: %w", dep, err)
+		}
+	}
+
+	return nil
+}
+
 func (ws *windowsService) Install() error {
 	exepath, err := ws.execPath()
 	if err != nil {
@@ -382,6 +446,9 @@ func (ws *windowsService) Install() error {
 		s.Close()
 		return fmt.Errorf("service %s already exists", ws.Name)
 	}
+
+	dependencies := ws.convertStructuredDeps()
+
 	var startType int32
 	switch ws.Option.string(StartType, ServiceStartAutomatic) {
 	case ServiceStartAutomatic:
@@ -397,13 +464,17 @@ func (ws *windowsService) Install() error {
 		serviceType = serviceType | windows.SERVICE_INTERACTIVE_PROCESS
 	}
 
+	if err := ws.validateDependencies(mgrServiceManager{mgr: m}, dependencies); err != nil {
+		return err
+	}
+
 	s, err = m.CreateService(ws.Name, exepath, mgr.Config{
 		DisplayName:      ws.DisplayName,
 		Description:      ws.Description,
 		StartType:        uint32(startType),
 		ServiceStartName: ws.UserName,
 		Password:         ws.Option.string("Password", ""),
-		Dependencies:     ws.Dependencies,
+		Dependencies:     dependencies,
 		DelayedAutoStart: ws.Option.bool("DelayedAutoStart", false),
 		ServiceType:      uint32(serviceType),
 	}, ws.Arguments...)

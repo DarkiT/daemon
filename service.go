@@ -64,6 +64,7 @@ package service // import "github.com/kardianos/service"
 import (
 	"errors"
 	"fmt"
+	"strings"
 )
 
 const (
@@ -115,6 +116,46 @@ const (
 	StatusStopped
 )
 
+// StructuredDeps 提供跨平台的结构化依赖管理。
+//
+// 优先级：StructuredDeps > Dependencies
+//
+// 平台支持：
+//   - Windows: 完整支持（映射到 SCM Dependencies）
+//   - systemd: 完整支持（After/Before/Requires/Wants）
+//   - OpenRC: 完整支持（need/use/before）
+//   - upstart: 部分支持（start on）
+//   - sysv: 部分支持（LSB 标签）
+//   - launchd: 实验性（轮询等待）
+//
+// 示例：
+//
+//	cfg := &service.Config{
+//	    Name: "myapp",
+//	    StructuredDeps: []service.Dependency{
+//	        {Name: "network.target", Type: service.DependencyAfter},
+//	        {Name: "postgresql", Type: service.DependencyRequire},
+//	    },
+//	}
+type DependencyType string
+
+const (
+	// DependencyAfter 表示软顺序依赖（服务应在指定服务之后启动）
+	DependencyAfter DependencyType = "after"
+	// DependencyBefore 表示服务应在指定服务之前启动
+	DependencyBefore DependencyType = "before"
+	// DependencyRequire 表示硬依赖（必需服务，不可用则失败）
+	DependencyRequire DependencyType = "require"
+	// DependencyWant 表示推荐依赖（可缺省）
+	DependencyWant DependencyType = "want"
+)
+
+// Dependency 定义结构化依赖
+type Dependency struct {
+	Name string         // 依赖服务名称
+	Type DependencyType // 依赖类型
+}
+
 // Config provides the setup for a Service. The Name field is required.
 type Config struct {
 	Name        string   // Required name of the service. No spaces suggested.
@@ -137,6 +178,9 @@ type Config struct {
 	//     the generated service config file, will not check their correctness.
 	Dependencies []string
 
+	// StructuredDeps 提供跨平台的结构化依赖管理，优先于 Dependencies。
+	StructuredDeps []Dependency
+
 	// The following fields are not supported on Windows.
 	WorkingDirectory string // Initial working directory.
 	ChRoot           string
@@ -145,6 +189,109 @@ type Config struct {
 	Option KeyValue
 
 	EnvVars map[string]string
+
+	// AllowSudoFallback 仅在缺少 start-stop-daemon 等降权能力时使用 su，默认 false 保持历史行为。
+	AllowSudoFallback bool
+}
+
+// 校验 StructuredDeps 配置
+func (c *Config) validateStructuredDeps() error {
+	for i, dep := range c.StructuredDeps {
+		if dep.Name == "" {
+			return fmt.Errorf("dependency at index %d has empty name", i)
+		}
+
+		switch dep.Type {
+		case DependencyAfter, DependencyBefore, DependencyRequire, DependencyWant:
+			// 有效类型
+		case "":
+			c.StructuredDeps[i].Type = DependencyAfter
+		default:
+			return fmt.Errorf("invalid dependency type %q for %s", dep.Type, dep.Name)
+		}
+	}
+
+	return nil
+}
+
+// 检测是否使用旧格式（systemd 完整行）
+func (c *Config) hasLegacyDependencyFormat() bool {
+	for _, dep := range c.Dependencies {
+		if strings.Contains(dep, "=") {
+			return true
+		}
+	}
+
+	return false
+}
+
+// 发出迁移警告
+func (c *Config) warnLegacyDependencies(logger Logger) {
+	if logger == nil {
+		return
+	}
+
+	if c.hasLegacyDependencyFormat() && len(c.StructuredDeps) > 0 {
+		_ = logger.Warning("使用了旧的 Dependencies 格式（含 '='），建议迁移到 StructuredDeps")
+	}
+}
+
+// 按类型分组依赖
+func (c *Config) groupDependenciesByType() map[DependencyType][]string {
+	groups := make(map[DependencyType][]string)
+	seen := make(map[DependencyType]map[string]struct{})
+
+	for _, dep := range c.StructuredDeps {
+		depType := dep.Type
+		if depType == "" {
+			depType = DependencyAfter
+		}
+
+		if dep.Name == "" {
+			continue
+		}
+
+		if _, ok := seen[depType]; !ok {
+			seen[depType] = make(map[string]struct{})
+		}
+		if _, exists := seen[depType][dep.Name]; exists {
+			continue
+		}
+
+		seen[depType][dep.Name] = struct{}{}
+		groups[depType] = append(groups[depType], dep.Name)
+	}
+
+	return groups
+}
+
+// GroupDependenciesByType 按依赖类型分组（字符串键），模板使用。
+func (c *Config) GroupDependenciesByType() map[string][]string {
+	grouped := make(map[string][]string)
+
+	for depType, names := range c.groupDependenciesByType() {
+		grouped[string(depType)] = append([]string(nil), names...)
+	}
+
+	return grouped
+}
+
+// warnUnsupportedStructuredDeps 记录当前平台不支持的依赖类型。
+func (c *Config) warnUnsupportedStructuredDeps(logger Logger, platform string, supported map[DependencyType]bool) {
+	if logger == nil || len(c.StructuredDeps) == 0 || len(supported) == 0 {
+		return
+	}
+
+	for _, dep := range c.StructuredDeps {
+		depType := dep.Type
+		if depType == "" {
+			depType = DependencyAfter
+		}
+
+		if !supported[depType] {
+			_ = logger.Warningf("%s: dependency type %q for %s is not supported and will be ignored", platform, depType, dep.Name)
+		}
+	}
 }
 
 //nolint:gochecknoglobals
@@ -166,6 +313,9 @@ var (
 func New(i Interface, c *Config) (Service, error) {
 	if len(c.Name) == 0 {
 		return nil, ErrNameFieldRequired
+	}
+	if err := c.validateStructuredDeps(); err != nil {
+		return nil, err
 	}
 	if system == nil {
 		return nil, ErrNoServiceSystemDetected
@@ -239,12 +389,15 @@ func New(i Interface, c *Config) (Service, error) {
 //
 //   - OnFailureResetPeriod    int ( 10 )            - Reset period for errors, seconds.
 //
-//nolint:lll
 //   - PIDFile       string () [/run/prog.pid] - Location of the PID file.
+//
 //   - LogOutput     bool   (false)            - Redirect StdErr & StandardOutPath to files.
+//
 //   - Restart       string (always)           - How shall service be restarted.
+//
 //   - SuccessExitStatus string ()             - The list of exit status that shall be considered as successful,
 //     in addition to the default ones.
+//
 //   - LogDirectory string(/var/log)           - The path to the log files directory
 //
 // * Linux (systemd)
@@ -261,6 +414,8 @@ func New(i Interface, c *Config) (Service, error) {
 //   - OnFailureDelayDuration  string ( "1s" )             - Delay before restarting the service, time.Duration string.
 //   - OnFailureResetPeriod    int ( 10 )                  - Reset period for errors, seconds.
 //   - ExtraControls           ControlsHandler (nil, nil)  - Handle controls other than Stop and Shutdown.
+//
+//nolint:lll
 type KeyValue map[string]interface{}
 
 // bool returns the value of the given name, assuming the value is a boolean.

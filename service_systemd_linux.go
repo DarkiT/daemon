@@ -177,6 +177,7 @@ func (s *systemd) Install() error {
 	if err != nil {
 		return err
 	}
+	s.Config.warnLegacyDependencies(ConsoleLogger)
 	_, err = os.Stat(confPath)
 	if err == nil {
 		return fmt.Errorf("Init already exists: %s", confPath)
@@ -345,8 +346,16 @@ func (s *systemd) runAction(action string) error {
 const systemdScript = `[Unit]
 Description={{.Description}}
 ConditionFileIsExecutable={{.Path|cmdEscape}}
+{{- if .StructuredDeps}}
+{{- $deps := .GroupDependenciesByType}}
+{{- if $deps.after}}After={{join $deps.after " "}}{{end}}
+{{- if $deps.before}}Before={{join $deps.before " "}}{{end}}
+{{- if $deps.require}}Requires={{join $deps.require " "}}{{end}}
+{{- if $deps.want}}Wants={{join $deps.want " "}}{{end}}
+{{- else}}
 {{range $i, $dep := .Dependencies}}
 {{$dep}} {{end}}
+{{- end}}
 
 [Service]
 StartLimitInterval=5
