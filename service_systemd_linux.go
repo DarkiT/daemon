@@ -19,6 +19,8 @@ import (
 	"text/template"
 )
 
+const defaultEnvDir = "/etc/sysconfig"
+
 func isSystemd() bool {
 	if _, err := exec.LookPath("rpm-ostree"); err == nil {
 		return true
@@ -89,6 +91,25 @@ func (s *systemd) configPath() (string, error) {
 	}
 
 	return filepath.Join(systemdUserDir, s.unitName()), nil
+}
+
+func (s *systemd) envFilePath() (ep string) {
+	dirs := []string{"/etc/default", "/etc/sysconfig"}
+	// first lookup for existing file for backward compatibility
+	for _, dir := range dirs {
+		ep = filepath.Join(dir, s.Name)
+		if _, err := os.Stat(ep); err == nil {
+			return
+		}
+	}
+	// if not exists, lookup system default
+	for _, v := range dirs {
+		if _, err := os.Stat(v); err == nil {
+			ep = filepath.Join(v, s.Name)
+			return
+		}
+	}
+	return filepath.Join(defaultEnvDir, s.Name)
 }
 
 func (s *systemd) unitName() string {
@@ -178,6 +199,7 @@ func (s *systemd) Install() error {
 		KillMode             string
 		KillSignal           string
 		TimeoutStopSec       string
+		EnvFile              string
 	}{
 		s.Config,
 		path,
@@ -193,6 +215,7 @@ func (s *systemd) Install() error {
 		s.Option.string(optionKillMode, ""),
 		s.Option.string(optionKillSignal, ""),
 		s.Option.string(optionTimeoutStopSec, ""),
+		s.envFilePath(),
 	}
 
 	err = s.template().Execute(f, to)
@@ -332,7 +355,7 @@ StandardError=file:{{.LogDirectory}}/{{.Name}}.err
 {{if .Restart}}Restart={{.Restart}}{{end}}
 {{if .SuccessExitStatus}}SuccessExitStatus={{.SuccessExitStatus}}{{end}}
 {{if .RestartSec}}RestartSec={{.RestartSec}}{{end}}
-EnvironmentFile=-/etc/sysconfig/{{.Name}}
+{{if .EnvFile}}EnvironmentFile=-{{.EnvFile}}{{end}}
 {{if .KillMode }}KillMode={{.KillMode}}{{end}}
 {{if .KillSignal }}KillSignal={{.KillSignal}}{{end}}
 {{if .TimeoutStopSec }}TimeoutStopSec={{.TimeoutStopSec}}{{end}}
