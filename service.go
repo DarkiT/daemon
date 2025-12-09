@@ -91,18 +91,24 @@ const (
 	optionLimitNOFILE        = "LimitNOFILE"
 	optionLimitNOFILEDefault = -1 // -1 = don't set in configuration
 	optionRestart            = "Restart"
+	optionExecStartPre       = "ExecStartPre"
+	optionExecStartPost      = "ExecStartPost"
+	optionExecStopPost       = "ExecStopPost"
+	optionOnFailureUnit      = "OnFailureUnit"
 	optionKillMode           = "KillMode"
 	optionKillSignal         = "KillSignal"
 	optionTimeoutStopSec     = "TimeoutStopSec"
 
 	optionSuccessExitStatus = "SuccessExitStatus"
 
-	optionSystemdScript = "SystemdScript"
-	optionSysvScript    = "SysvScript"
-	optionRCSScript     = "RCSScript"
-	optionUpstartScript = "UpstartScript"
-	optionLaunchdConfig = "LaunchdConfig"
-	optionOpenRCScript  = "OpenRCScript"
+	optionSystemdScript  = "SystemdScript"
+	optionSysvScript     = "SysvScript"
+	optionRCSScript      = "RCSScript"
+	optionUpstartScript  = "UpstartScript"
+	optionLaunchdConfig  = "LaunchdConfig"
+	optionOpenRCScript   = "OpenRCScript"
+	optionPreStartScript = "PreStartScript"
+	optionPostStopScript = "PostStopScript"
 
 	optionLogDirectory = "LogDirectory"
 	optionRestartSec   = "RestartSec"
@@ -118,10 +124,22 @@ const (
 	OptionStartLimitBurst = "StartLimitBurst"
 	// OptionStartLimitIntervalSec systemd：重启限流窗口长度（秒），对应 StartLimitIntervalSec=。
 	OptionStartLimitIntervalSec = "StartLimitIntervalSec"
+	// OptionExecStartPre systemd：主进程启动前执行的命令钩子，对应 Service.ExecStartPre=。
+	OptionExecStartPre = optionExecStartPre
+	// OptionExecStartPost systemd：主进程启动后执行的命令钩子，对应 Service.ExecStartPost=。
+	OptionExecStartPost = optionExecStartPost
+	// OptionExecStopPost systemd：停止完成后的清理钩子，对应 Service.ExecStopPost=。
+	OptionExecStopPost = optionExecStopPost
+	// OptionOnFailureUnit systemd：失败时要激活的 unit（Unit.OnFailure），与 Windows 的 OptionOnFailure（SCM 重启/重启机器/无动作恢复策略）语义不同。
+	OptionOnFailureUnit = optionOnFailureUnit
 	// OptionOnFailure Windows：服务失败后的恢复动作。
 	OptionOnFailure = "OnFailure"
 	// OptionOnFailureDelay Windows：服务失败后再次尝试前的延迟。
 	OptionOnFailureDelay = "OnFailureDelay"
+	// OptionPreStartScript upstart：服务启动前执行的脚本，对应 pre-start script。
+	OptionPreStartScript = optionPreStartScript
+	// OptionPostStopScript upstart：服务停止后执行的脚本，对应 post-stop script。
+	OptionPostStopScript = optionPostStopScript
 )
 
 // Status represents service status as an byte value.

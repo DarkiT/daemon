@@ -148,6 +148,45 @@ func TestUpstartTemplateStructuredDeps(t *testing.T) {
 	}
 }
 
+func TestUpstartTemplateHooks(t *testing.T) {
+	preScript := "echo $PATH\nprintf \"%s\" \"$CUSTOM\""
+	postScript := "echo post cleanup && rm -f /tmp/demo.pid"
+	data := &struct {
+		*Config
+		Path            string
+		HasKillStanza   bool
+		HasSetUIDStanza bool
+		LogOutput       bool
+		LogDirectory    string
+	}{
+		Config: &Config{
+			Name:   "svc",
+			Option: KeyValue{OptionPreStartScript: preScript, OptionPostStopScript: postScript},
+		},
+		Path:            "/opt/bin/app",
+		HasKillStanza:   true,
+		HasSetUIDStanza: true,
+		LogOutput:       false,
+		LogDirectory:    "/var/log",
+	}
+
+	var buf bytes.Buffer
+	tpl := template.Must(template.New("upstart").Funcs(getTemplateFunctions()).Parse(upstartScript))
+	if err := tpl.Execute(&buf, data); err != nil {
+		t.Fatalf("execute template: %v", err)
+	}
+	content := buf.String()
+	if !strings.Contains(content, "test -x /opt/bin/app || { stop; exit 0; }") {
+		t.Fatalf("default pre-start check missing: %s", content)
+	}
+	if !strings.Contains(content, preScript) {
+		t.Fatalf("pre-start hook not rendered raw: %s", content)
+	}
+	if !strings.Contains(content, "post-stop script") || !strings.Contains(content, postScript) {
+		t.Fatalf("post-stop hook not rendered: %s", content)
+	}
+}
+
 func TestSysvTemplateEnvAndUser(t *testing.T) {
 	data := &struct {
 		*Config
@@ -335,6 +374,10 @@ func TestSystemdTemplateStructuredDeps(t *testing.T) {
 		EnvFile               string
 		StartLimitBurst       int
 		StartLimitIntervalSec int
+		ExecStartPre          []string
+		ExecStartPost         []string
+		ExecStopPost          []string
+		OnFailureUnit         string
 	}{
 		Config: &Config{
 			Name:        "svc",
@@ -365,6 +408,10 @@ func TestSystemdTemplateStructuredDeps(t *testing.T) {
 		EnvFile:               "",
 		StartLimitBurst:       0,
 		StartLimitIntervalSec: 0,
+		ExecStartPre:          nil,
+		ExecStartPost:         nil,
+		ExecStopPost:          nil,
+		OnFailureUnit:         "",
 	}
 
 	var buf bytes.Buffer
@@ -391,5 +438,84 @@ func TestSystemdTemplateStructuredDeps(t *testing.T) {
 
 	if strings.Count(content, "After=network.target") != 1 {
 		t.Fatalf("duplicated After entry in template: %s", content)
+	}
+}
+
+func TestSystemdTemplateHooksAndOnFailure(t *testing.T) {
+	data := &struct {
+		*Config
+		Path                  string
+		HasOutputFileSupport  bool
+		ReloadSignal          string
+		PIDFile               string
+		LimitNOFILE           int
+		Restart               string
+		RestartSecOption      string
+		RestartSecDefault     string
+		SuccessExitStatus     string
+		LogOutput             bool
+		LogDirectory          string
+		KillMode              string
+		KillSignal            string
+		TimeoutStopSec        string
+		EnvFile               string
+		StartLimitBurst       int
+		StartLimitIntervalSec int
+		ExecStartPre          []string
+		ExecStartPost         []string
+		ExecStopPost          []string
+		OnFailureUnit         string
+	}{
+		Config: &Config{
+			Name:        "svc",
+			Description: "demo",
+		},
+		Path:                  "/opt/demo",
+		HasOutputFileSupport:  true,
+		ReloadSignal:          "",
+		PIDFile:               "",
+		LimitNOFILE:           -1,
+		Restart:               "",
+		RestartSecOption:      "",
+		RestartSecDefault:     "120s",
+		SuccessExitStatus:     "",
+		LogOutput:             false,
+		LogDirectory:          "/var/log",
+		KillMode:              "",
+		KillSignal:            "",
+		TimeoutStopSec:        "",
+		EnvFile:               "",
+		StartLimitBurst:       0,
+		StartLimitIntervalSec: 0,
+		ExecStartPre:          []string{"-/opt/pre-a.sh", "/opt/pre-b.sh --flag"},
+		ExecStartPost:         []string{"/opt/post.sh"},
+		ExecStopPost:          []string{"/opt/cleanup.sh", "-/opt/post-stop.sh --skip"},
+		OnFailureUnit:         "alert@%n.service notify.service",
+	}
+
+	var buf bytes.Buffer
+	tpl := template.Must(template.New("systemd").Funcs(getTemplateFunctions()).Parse(systemdScript))
+	if err := tpl.Execute(&buf, data); err != nil {
+		t.Fatalf("execute template: %v", err)
+	}
+
+	content := buf.String()
+	for _, expect := range []string{
+		"ExecStartPre=-/opt/pre-a.sh",
+		"ExecStartPre=/opt/pre-b.sh --flag",
+		"ExecStartPost=/opt/post.sh",
+		"ExecStopPost=/opt/cleanup.sh",
+		"ExecStopPost=-/opt/post-stop.sh --skip",
+		"OnFailure=alert@%n.service notify.service",
+		"ExecStartPre 钩子",
+		"ExecStopPost 钩子",
+	} {
+		if !strings.Contains(content, expect) {
+			t.Fatalf("missing %q in systemd template: %s", expect, content)
+		}
+	}
+
+	if strings.Index(content, "ExecStartPre=-/opt/pre-a.sh") > strings.Index(content, "ExecStart=/opt/demo") {
+		t.Fatalf("ExecStartPre should appear before ExecStart: %s", content)
 	}
 }

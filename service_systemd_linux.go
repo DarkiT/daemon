@@ -213,6 +213,10 @@ func (s *systemd) Install() error {
 		EnvFile               string
 		StartLimitBurst       int
 		StartLimitIntervalSec int
+		ExecStartPre          []string
+		ExecStartPost         []string
+		ExecStopPost          []string
+		OnFailureUnit         string
 	}{
 		Config:                s.Config,
 		Path:                  path,
@@ -232,6 +236,10 @@ func (s *systemd) Install() error {
 		EnvFile:               s.envFilePath(),
 		StartLimitBurst:       s.Option.int(OptionStartLimitBurst, 10),
 		StartLimitIntervalSec: s.Option.int(OptionStartLimitIntervalSec, 5),
+		ExecStartPre:          optionStringSlice(s.Option, optionExecStartPre),
+		ExecStartPost:         optionStringSlice(s.Option, optionExecStartPost),
+		ExecStopPost:          optionStringSlice(s.Option, optionExecStopPost),
+		OnFailureUnit:         strings.Join(optionStringSlice(s.Option, optionOnFailureUnit), " "),
 	}
 
 	err = s.template().Execute(f, to)
@@ -349,6 +357,42 @@ func (s *systemd) runAction(action string) error {
 	return s.run(action, s.unitName())
 }
 
+func optionStringSlice(opt KeyValue, name string) []string {
+	if opt == nil {
+		return nil
+	}
+
+	raw, ok := opt[name]
+	if !ok {
+		return nil
+	}
+
+	var candidates []string
+	switch v := raw.(type) {
+	case []string:
+		candidates = append(candidates, v...)
+	case []interface{}:
+		for _, item := range v {
+			candidates = append(candidates, fmt.Sprint(item))
+		}
+	case string:
+		candidates = strings.Split(v, "\n")
+	default:
+		candidates = []string{fmt.Sprint(v)}
+	}
+
+	out := make([]string, 0, len(candidates))
+	for _, line := range candidates {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		out = append(out, line)
+	}
+
+	return out
+}
+
 const systemdScript = `[Unit]
 Description={{.Description}}
 ConditionFileIsExecutable={{.Path|cmdEscape}}
@@ -362,11 +406,23 @@ ConditionFileIsExecutable={{.Path|cmdEscape}}
 {{range $i, $dep := .Dependencies}}
 {{$dep}} {{end}}
 {{- end}}
+{{if .OnFailureUnit}}
+# OnFailure 钩子：失败时激活的 unit 列表，可与 Windows OnFailure 语义区分
+OnFailure={{.OnFailureUnit}}
+{{end}}
 
 [Service]
 {{if gt .StartLimitIntervalSec 0}}StartLimitIntervalSec={{.StartLimitIntervalSec}}{{end}}
 {{if gt .StartLimitBurst 0}}StartLimitBurst={{.StartLimitBurst}}{{end}}
+{{- with .ExecStartPre}}
+# ExecStartPre 钩子：主进程启动前执行，支持多条 ExecStartPre= 命令
+{{range .}}ExecStartPre={{.}}
+{{end}}{{- end}}
 ExecStart={{.Path|cmdEscape}}{{range .Arguments}} {{.|cmd}}{{end}}
+{{- with .ExecStartPost}}
+# ExecStartPost 钩子：主进程启动后执行，按 systemd ExecStartPost= 语法书写
+{{range .}}ExecStartPost={{.}}
+{{end}}{{- end}}
 {{if .ChRoot}}RootDirectory={{.ChRoot|cmd}}{{end}}
 {{if .WorkingDirectory}}WorkingDirectory={{.WorkingDirectory|cmdEscape}}{{end}}
 {{if .UserName}}User={{.UserName}}{{end}}
@@ -385,6 +441,10 @@ StandardError=file:{{.LogDirectory}}/{{.Name}}.err
 {{if .KillSignal }}KillSignal={{.KillSignal}}{{end}}
 {{if .TimeoutStopSec }}TimeoutStopSec={{.TimeoutStopSec}}{{else if gt .Config.Timeout.Stop 0}}TimeoutStopSec={{.Config.Timeout.Stop.Seconds}}{{end}}
 {{if gt .Config.Timeout.Start 0}}TimeoutStartSec={{.Config.Timeout.Start.Seconds}}{{end}}
+{{- with .ExecStopPost}}
+# ExecStopPost 钩子：服务停止后执行的清理命令，遵循 systemd ExecStopPost= 语法
+{{range .}}ExecStopPost={{.}}
+{{end}}{{- end}}
 
 {{range $k, $v := .EnvVars -}}
 Environment={{$k}}={{$v}}

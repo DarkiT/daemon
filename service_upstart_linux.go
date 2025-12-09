@@ -255,6 +255,8 @@ func (s *upstart) Restart() error {
 //nolint:lll,dupword
 const upstartScript = `# {{.Description}}
 
+# 钩子说明：Config.Option["PreStartScript"] / ["PostStopScript"] 若提供，将原样注入对应 upstart script 块。
+
 {{if .DisplayName}}description    "{{.DisplayName}}"{{end}}
 
 {{if .HasKillStanza}}kill signal INT{{end}}
@@ -285,6 +287,10 @@ console none
 
 pre-start script
     test -x {{.Path}} || { stop; exit 0; }
+{{- if index .Config.Option "PreStartScript"}}
+# 自定义 pre-start 钩子：内容保持原样
+{{index .Config.Option "PreStartScript"}}
+{{- end}}
 end script
 
 # Start
@@ -296,4 +302,10 @@ script
 
 	exec {{if and .UserName (not .HasSetUIDStanza)}}su -p -s /bin/sh -c "{{shcmd .Path .Arguments}}" {{.UserName}} {{else}}{{.Path}}{{range .Arguments}} {{.|cmd}}{{end}}{{end}}{{if .LogOutput}} >> $stdout_log 2>> $stderr_log{{end}}
 end script
+{{if index .Config.Option "PostStopScript"}}
+# 自定义 post-stop 钩子：内容保持原样
+post-stop script
+{{index .Config.Option "PostStopScript"}}
+end script
+{{end}}
 `

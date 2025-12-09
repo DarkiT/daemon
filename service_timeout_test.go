@@ -34,6 +34,10 @@ func renderSystemdUnit(t *testing.T, cfg *Config) string {
 		EnvFile               string
 		StartLimitBurst       int
 		StartLimitIntervalSec int
+		ExecStartPre          []string
+		ExecStartPost         []string
+		ExecStopPost          []string
+		OnFailureUnit         string
 	}{
 		Config:                cfg,
 		Path:                  "/usr/bin/app",
@@ -53,6 +57,10 @@ func renderSystemdUnit(t *testing.T, cfg *Config) string {
 		EnvFile:               "",
 		StartLimitBurst:       cfg.Option.int(OptionStartLimitBurst, 10),
 		StartLimitIntervalSec: cfg.Option.int(OptionStartLimitIntervalSec, 5),
+		ExecStartPre:          optionStringSlice(cfg.Option, optionExecStartPre),
+		ExecStartPost:         optionStringSlice(cfg.Option, optionExecStartPost),
+		ExecStopPost:          optionStringSlice(cfg.Option, optionExecStopPost),
+		OnFailureUnit:         strings.Join(optionStringSlice(cfg.Option, optionOnFailureUnit), " "),
 	}
 
 	var buf bytes.Buffer
