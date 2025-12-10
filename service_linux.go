@@ -8,14 +8,15 @@ import (
 	"bufio"
 	"errors"
 	"fmt"
-	"io/ioutil"
 	"os"
 	"strings"
 )
 
-var cgroupFile = "/proc/1/cgroup"
-var mountInfoFile = "/proc/self/mountinfo"
-var dockerEnvFile = "/.dockerenv"
+var (
+	cgroupFile    = "/proc/1/cgroup"       //nolint:gochecknoglobals
+	mountInfoFile = "/proc/self/mountinfo" //nolint:gochecknoglobals
+	dockerEnvFile = "/.dockerenv"          //nolint:gochecknoglobals
+)
 
 type linuxSystemService struct {
 	name        string
@@ -27,17 +28,20 @@ type linuxSystemService struct {
 func (sc linuxSystemService) String() string {
 	return sc.name
 }
+
 func (sc linuxSystemService) Detect() bool {
 	return sc.detect()
 }
+
 func (sc linuxSystemService) Interactive() bool {
 	return sc.interactive()
 }
+
 func (sc linuxSystemService) New(i Interface, c *Config) (Service, error) {
 	return sc.new(i, sc.String(), c)
 }
 
-func init() {
+func init() { //nolint:gochecknoinits
 	ChooseSystem(linuxSystemService{
 		name:   "linux-systemd",
 		detect: isSystemd,
@@ -75,16 +79,7 @@ func init() {
 			new: newRCSService,
 		},
 		linuxSystemService{
-			name:   "linux-procd",
-			detect: isProcd,
-			interactive: func() bool {
-				is, _ := isInteractive()
-				return is
-			},
-			new: newProcdService,
-		},
-		linuxSystemService{
-			name:   "unix-systemv",
+			name:   "linux-systemv",
 			detect: func() bool { return true },
 			interactive: func() bool {
 				is, _ := isInteractive()
@@ -97,7 +92,7 @@ func init() {
 
 func binaryName(pid int) (string, error) {
 	statPath := fmt.Sprintf("/proc/%d/stat", pid)
-	dataBytes, err := ioutil.ReadFile(statPath)
+	dataBytes, err := os.ReadFile(statPath)
 	if err != nil {
 		return "", err
 	}
@@ -209,11 +204,30 @@ func isInContainerCGroup(cgroupPath string) (bool, error) {
 	return false, nil
 }
 
-var tf = map[string]interface{}{
-	"cmd": func(s string) string {
-		return `"` + strings.Replace(s, `"`, `\"`, -1) + `"`
-	},
-	"cmdEscape": func(s string) string {
-		return strings.Replace(s, " ", `\x20`, -1)
-	},
+func getTemplateFunctions() map[string]interface{} {
+	fns := map[string]interface{}{
+		"cmd": func(s string) string {
+			return `"` + strings.ReplaceAll(s, `"`, `\"`) + `"`
+		},
+		"cmdEscape": func(s string) string {
+			return strings.ReplaceAll(s, " ", `\x20`)
+		},
+		"shquote": shellQuote,
+		"shcmd": func(path string, args []string) string {
+			return shellCommand(path, args)
+		},
+	}
+
+	fns["join"] = func(items []string, sep string) string {
+		return strings.Join(items, sep)
+	}
+
+	fns["concat"] = func(a, b []string) []string {
+		out := make([]string, 0, len(a)+len(b))
+		out = append(out, a...)
+		out = append(out, b...)
+		return out
+	}
+
+	return fns
 }
