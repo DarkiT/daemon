@@ -6,16 +6,25 @@ package service
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"syscall"
 	"text/template"
 	"time"
+)
+
+var (
+	rcsEtcDir   = "/etc"        //nolint:gochecknoglobals
+	rcsInitDir  = "init.d"      //nolint:gochecknoglobals
+	rcsRcDir    = "rc.d"        //nolint:gochecknoglobals
+	rcsLookPath = exec.LookPath //nolint:gochecknoglobals
 )
 
 type rcs struct {
@@ -25,29 +34,27 @@ type rcs struct {
 }
 
 func isRCS() bool {
-	if _, err := os.Stat("/etc/init.d/rcS"); err != nil {
+	if _, err := os.Stat(filepath.Join(rcsEtcDir, rcsInitDir, "rcS")); err != nil {
 		return false
 	}
-	if _, err := exec.LookPath("service"); err == nil {
+	if _, err := rcsLookPath("service"); err == nil {
 		return false
 	}
-	if _, err := os.Stat("/etc/inittab"); err == nil {
-		filerc, err := os.Open("/etc/inittab")
+	if _, err := os.Stat(filepath.Join(rcsEtcDir, "inittab")); err == nil {
+		filerc, err := os.Open(filepath.Join(rcsEtcDir, "inittab"))
 		if err != nil {
 			return false
 		}
 		defer filerc.Close()
 
 		buf := new(bytes.Buffer)
-		buf.ReadFrom(filerc)
+		_, _ = buf.ReadFrom(filerc)
 		contents := buf.String()
 
 		re := regexp.MustCompile(`::sysinit:.*rcS`)
 		matches := re.FindStringSubmatch(contents)
-		if len(matches) > 0 {
-			return true
-		}
-		return false
+
+		return len(matches) > 0
 	}
 	return false
 }
@@ -73,25 +80,24 @@ func (s *rcs) Platform() string {
 	return s.platform
 }
 
-// todo
-var errNoUserServiceRCS = errors.New("User services are not supported on rcS.")
+// todo.
+var errNoUserServiceRCS = errors.New("User services are not supported on rcS.") //nolint:revive
 
-func (s *rcs) configPath() (cp string, err error) {
+func (s *rcs) configPath() (string, error) {
 	if s.Option.bool(optionUserService, optionUserServiceDefault) {
-		err = errNoUserServiceRCS
-		return
+		return "", errNoUserServiceRCS
 	}
-	cp = "/etc/init.d/" + s.Config.Name
-	return
+
+	return filepath.Join(rcsEtcDir, rcsInitDir, s.Config.Name), nil
 }
 
 func (s *rcs) template() *template.Template {
 	customScript := s.Option.string(optionRCSScript, "")
 
 	if customScript != "" {
-		return template.Must(template.New("").Funcs(tf).Parse(customScript))
+		return template.Must(template.New("").Funcs(getTemplateFunctions()).Parse(customScript))
 	}
-	return template.Must(template.New("").Funcs(tf).Parse(rcsScript))
+	return template.Must(template.New("").Funcs(getTemplateFunctions()).Parse(rcsScript))
 }
 
 func (s *rcs) Install() error {
@@ -115,7 +121,7 @@ func (s *rcs) Install() error {
 		return err
 	}
 
-	var to = &struct {
+	to := &struct {
 		*Config
 		Path         string
 		LogDirectory string
@@ -130,11 +136,11 @@ func (s *rcs) Install() error {
 		return err
 	}
 
-	if err = os.Chmod(confPath, 0755); err != nil {
+	if err = os.Chmod(confPath, 0o755); err != nil {
 		return err
 	}
 
-	if err = os.Symlink(confPath, "/etc/rc.d/S50"+s.Name); err != nil {
+	if err = os.Symlink(confPath, filepath.Join(rcsEtcDir, rcsRcDir, "S50"+s.Name)); err != nil {
 		return err
 	}
 
@@ -149,7 +155,7 @@ func (s *rcs) Uninstall() error {
 	if err := os.Remove(cp); err != nil {
 		return err
 	}
-	if err := os.Remove("/etc/rc.d/S50" + s.Name); err != nil {
+	if err := os.Remove(filepath.Join(rcsEtcDir, rcsRcDir, "S50"+s.Name)); err != nil {
 		return err
 	}
 	return nil
@@ -161,27 +167,28 @@ func (s *rcs) Logger(errs chan<- error) (Logger, error) {
 	}
 	return s.SystemLogger(errs)
 }
+
 func (s *rcs) SystemLogger(errs chan<- error) (Logger, error) {
 	return newSysLogger(s.Name, errs)
 }
 
-func (s *rcs) Run() (err error) {
-	err = s.i.Start(s)
+func (s *rcs) Run() error {
+	err := s.i.Start(s)
 	if err != nil {
 		return err
 	}
 
 	s.Option.funcSingle(optionRunWait, func() {
-		var sigChan = make(chan os.Signal, 3)
-		signal.Notify(sigChan, syscall.SIGTERM, os.Interrupt)
-		<-sigChan
+		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
+		defer stop()
+		<-ctx.Done()
 	})()
 
 	return s.i.Stop(s)
 }
 
 func (s *rcs) Status() (Status, error) {
-	_, out, err := runWithOutput("/etc/init.d/"+s.Name, "status")
+	_, out, err := runWithOutput(filepath.Join(rcsEtcDir, rcsInitDir, s.Name), "status")
 	if err != nil {
 		return StatusUnknown, err
 	}
@@ -197,11 +204,11 @@ func (s *rcs) Status() (Status, error) {
 }
 
 func (s *rcs) Start() error {
-	return run("/etc/init.d/"+s.Name, "start")
+	return run(filepath.Join(rcsEtcDir, rcsInitDir, s.Name), "start")
 }
 
 func (s *rcs) Stop() error {
-	return run("/etc/init.d/"+s.Name, "stop")
+	return run(filepath.Join(rcsEtcDir, rcsInitDir, s.Name), "stop")
 }
 
 func (s *rcs) Restart() error {
@@ -213,6 +220,7 @@ func (s *rcs) Restart() error {
 	return s.Start()
 }
 
+//nolint:dupword
 const rcsScript = `#!/bin/sh
 # For RedHat and cousins:
 # chkconfig: - 99 01

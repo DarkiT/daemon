@@ -8,10 +8,13 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"text/template"
 	"time"
 )
+
+var procdRcDir = "rc.d" //nolint:gochecknoglobals
 
 func isProcd() bool {
 	if _, err := exec.LookPath("procd"); err == nil {
@@ -34,18 +37,19 @@ func newProcdService(i Interface, platform string, c *Config) (Service, error) {
 
 	p := &procd{
 		sysv:       sv,
-		scriptPath: "/etc/init.d/" + sv.Name,
+		scriptPath: filepath.Join(sysvEtcDir, sysvInitDirName, sv.Name),
 	}
 	return p, nil
 }
 
 func (p *procd) template() *template.Template {
+	functions := getTemplateFunctions()
 	customScript := p.Option.string(optionSysvScript, "")
 
 	if customScript != "" {
-		return template.Must(template.New("").Funcs(tf).Parse(customScript))
+		return template.Must(template.New("").Funcs(functions).Parse(customScript))
 	}
-	return template.Must(template.New("").Funcs(tf).Parse(procdScript))
+	return template.Must(template.New("").Funcs(functions).Parse(procdScript))
 }
 
 func (p *procd) Install() error {
@@ -69,7 +73,7 @@ func (p *procd) Install() error {
 		return err
 	}
 
-	var to = &struct {
+	to := &struct {
 		*Config
 		Path         string
 		LogDirectory string
@@ -84,14 +88,14 @@ func (p *procd) Install() error {
 		return err
 	}
 
-	if err = os.Chmod(confPath, 0755); err != nil {
+	if err = os.Chmod(confPath, 0o755); err != nil {
 		return err
 	}
 
-	if err = os.Symlink(confPath, "/etc/rc.d/S50"+p.Name); err != nil {
+	if err = os.Symlink(confPath, filepath.Join(sysvEtcDir, procdRcDir, "S50"+p.Name)); err != nil {
 		return err
 	}
-	if err = os.Symlink(confPath, "/etc/rc.d/K02"+p.Name); err != nil {
+	if err = os.Symlink(confPath, filepath.Join(sysvEtcDir, procdRcDir, "K02"+p.Name)); err != nil {
 		return err
 	}
 

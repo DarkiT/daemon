@@ -5,7 +5,7 @@
 package service
 
 import (
-	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -19,32 +19,44 @@ import (
 	"text/template"
 )
 
+// 可替换的系统探测钩子，便于测试时注入伪造文件与命令。
+var (
+	systemdRunPath  = "/run/systemd/system" //nolint:gochecknoglobals
+	procOneCommPath = "/proc/1/comm"        //nolint:gochecknoglobals
+	statFile        = os.Stat               //nolint:gochecknoglobals
+	readFile        = os.ReadFile           //nolint:gochecknoglobals
+	lookPath        = exec.LookPath         //nolint:gochecknoglobals
+)
+
+const defaultEnvDir = "/etc/sysconfig"
+
 func isSystemd() bool {
-	if _, err := exec.LookPath("rpm-ostree"); err == nil {
-		return true
-	}
-	if _, err := os.Stat("/run/systemd/system"); err == nil {
-		return true
-	}
-	if _, err := exec.LookPath("systemctl"); err != nil {
-		return false
-	}
-	if _, err := os.Stat("/proc/1/comm"); err == nil {
-		filerc, err := os.Open("/proc/1/comm")
+	pid1IsSystemd := func() bool {
+		// 校验 PID 1 进程名，防止容器/chroot 中误判为 systemd
+		comm, err := readFile(procOneCommPath)
 		if err != nil {
 			return false
 		}
-		defer filerc.Close()
+		return strings.TrimSpace(string(comm)) == "systemd"
+	}
 
-		buf := new(bytes.Buffer)
-		buf.ReadFrom(filerc)
-		contents := buf.String()
-
-		if strings.Trim(contents, " \r\n") == "systemd" {
+	if _, err := statFile(systemdRunPath); err == nil {
+		if pid1IsSystemd() {
 			return true
 		}
+		// /run/systemd/system 可能被挂载进容器，但 PID 1 不是 systemd
+		return false
 	}
-	return false
+
+	if _, err := lookPath("rpm-ostree"); err == nil && pid1IsSystemd() {
+		return true
+	}
+
+	if _, err := lookPath("systemctl"); err != nil {
+		return false
+	}
+
+	return pid1IsSystemd()
 }
 
 type systemd struct {
@@ -74,22 +86,40 @@ func (s *systemd) Platform() string {
 	return s.platform
 }
 
-func (s *systemd) configPath() (cp string, err error) {
+func (s *systemd) configPath() (string, error) {
 	if !s.isUserService() {
-		cp = "/etc/systemd/system/" + s.unitName()
-		return
+		return "/etc/systemd/system/" + s.unitName(), nil
 	}
 	homeDir, err := os.UserHomeDir()
 	if err != nil {
-		return
+		return "", err
 	}
 	systemdUserDir := filepath.Join(homeDir, ".config/systemd/user")
 	err = os.MkdirAll(systemdUserDir, os.ModePerm)
 	if err != nil {
-		return
+		return "", err
 	}
-	cp = filepath.Join(systemdUserDir, s.unitName())
-	return
+
+	return filepath.Join(systemdUserDir, s.unitName()), nil
+}
+
+func (s *systemd) envFilePath() (ep string) {
+	dirs := []string{"/etc/default", "/etc/sysconfig"}
+	// first lookup for existing file for backward compatibility
+	for _, dir := range dirs {
+		ep = filepath.Join(dir, s.Name)
+		if _, err := os.Stat(ep); err == nil {
+			return
+		}
+	}
+	// if not exists, lookup system default
+	for _, v := range dirs {
+		if _, err := os.Stat(v); err == nil {
+			ep = filepath.Join(v, s.Name)
+			return
+		}
+	}
+	return filepath.Join(defaultEnvDir, s.Name)
 }
 
 func (s *systemd) unitName() string {
@@ -134,9 +164,9 @@ func (s *systemd) template() *template.Template {
 	customScript := s.Option.string(optionSystemdScript, "")
 
 	if customScript != "" {
-		return template.Must(template.New("").Funcs(tf).Parse(customScript))
+		return template.Must(template.New("").Funcs(getTemplateFunctions()).Parse(customScript))
 	}
-	return template.Must(template.New("").Funcs(tf).Parse(systemdScript))
+	return template.Must(template.New("").Funcs(getTemplateFunctions()).Parse(systemdScript))
 }
 
 func (s *systemd) isUserService() bool {
@@ -148,12 +178,13 @@ func (s *systemd) Install() error {
 	if err != nil {
 		return err
 	}
+	s.Config.warnLegacyDependencies(ConsoleLogger)
 	_, err = os.Stat(confPath)
 	if err == nil {
 		return fmt.Errorf("Init already exists: %s", confPath)
 	}
 
-	f, err := os.OpenFile(confPath, os.O_WRONLY|os.O_CREATE, 0644)
+	f, err := os.OpenFile(confPath, os.O_WRONLY|os.O_CREATE, 0o644)
 	if err != nil {
 		return err
 	}
@@ -164,28 +195,52 @@ func (s *systemd) Install() error {
 		return err
 	}
 
-	var to = &struct {
+	to := &struct {
 		*Config
-		Path                 string
-		HasOutputFileSupport bool
-		ReloadSignal         string
-		PIDFile              string
-		LimitNOFILE          int
-		Restart              string
-		SuccessExitStatus    string
-		LogOutput            bool
-		LogDirectory         string
+		Path                  string
+		HasOutputFileSupport  bool
+		ReloadSignal          string
+		PIDFile               string
+		LimitNOFILE           int
+		Restart               string
+		RestartSecOption      string
+		RestartSecDefault     string
+		SuccessExitStatus     string
+		LogOutput             bool
+		LogDirectory          string
+		KillMode              string
+		KillSignal            string
+		TimeoutStopSec        string
+		EnvFile               string
+		StartLimitBurst       int
+		StartLimitIntervalSec int
+		ExecStartPre          []string
+		ExecStartPost         []string
+		ExecStopPost          []string
+		OnFailureUnit         string
 	}{
-		s.Config,
-		path,
-		s.hasOutputFileSupport(),
-		s.Option.string(optionReloadSignal, ""),
-		s.Option.string(optionPIDFile, ""),
-		s.Option.int(optionLimitNOFILE, optionLimitNOFILEDefault),
-		s.Option.string(optionRestart, "always"),
-		s.Option.string(optionSuccessExitStatus, ""),
-		s.Option.bool(optionLogOutput, optionLogOutputDefault),
-		s.Option.string(optionLogDirectory, defaultLogDirectory),
+		Config:                s.Config,
+		Path:                  path,
+		HasOutputFileSupport:  s.hasOutputFileSupport(),
+		ReloadSignal:          s.Option.string(optionReloadSignal, ""),
+		PIDFile:               s.Option.string(optionPIDFile, ""),
+		LimitNOFILE:           s.Option.int(optionLimitNOFILE, optionLimitNOFILEDefault),
+		Restart:               s.Option.string(optionRestart, "always"),
+		RestartSecOption:      s.Option.string(optionRestartSec, ""),
+		RestartSecDefault:     "120s",
+		SuccessExitStatus:     s.Option.string(optionSuccessExitStatus, ""),
+		LogOutput:             s.Option.bool(optionLogOutput, optionLogOutputDefault),
+		LogDirectory:          s.Option.string(optionLogDirectory, defaultLogDirectory),
+		KillMode:              s.Option.string(optionKillMode, ""),
+		KillSignal:            s.Option.string(optionKillSignal, ""),
+		TimeoutStopSec:        s.Option.string(optionTimeoutStopSec, ""),
+		EnvFile:               s.envFilePath(),
+		StartLimitBurst:       s.Option.int(OptionStartLimitBurst, 10),
+		StartLimitIntervalSec: s.Option.int(OptionStartLimitIntervalSec, 5),
+		ExecStartPre:          optionStringSlice(s.Option, optionExecStartPre),
+		ExecStartPost:         optionStringSlice(s.Option, optionExecStartPost),
+		ExecStopPost:          optionStringSlice(s.Option, optionExecStopPost),
+		OnFailureUnit:         strings.Join(optionStringSlice(s.Option, optionOnFailureUnit), " "),
 	}
 
 	err = s.template().Execute(f, to)
@@ -222,20 +277,21 @@ func (s *systemd) Logger(errs chan<- error) (Logger, error) {
 	}
 	return s.SystemLogger(errs)
 }
+
 func (s *systemd) SystemLogger(errs chan<- error) (Logger, error) {
 	return newSysLogger(s.Name, errs)
 }
 
-func (s *systemd) Run() (err error) {
-	err = s.i.Start(s)
+func (s *systemd) Run() error {
+	err := s.i.Start(s)
 	if err != nil {
 		return err
 	}
 
 	s.Option.funcSingle(optionRunWait, func() {
-		var sigChan = make(chan os.Signal, 3)
-		signal.Notify(sigChan, syscall.SIGTERM, os.Interrupt)
-		<-sigChan
+		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
+		defer stop()
+		<-ctx.Done()
 	})()
 
 	return s.i.Stop(s)
@@ -301,16 +357,72 @@ func (s *systemd) runAction(action string) error {
 	return s.run(action, s.unitName())
 }
 
+func optionStringSlice(opt KeyValue, name string) []string {
+	if opt == nil {
+		return nil
+	}
+
+	raw, ok := opt[name]
+	if !ok {
+		return nil
+	}
+
+	var candidates []string
+	switch v := raw.(type) {
+	case []string:
+		candidates = append(candidates, v...)
+	case []interface{}:
+		for _, item := range v {
+			candidates = append(candidates, fmt.Sprint(item))
+		}
+	case string:
+		candidates = strings.Split(v, "\n")
+	default:
+		candidates = []string{fmt.Sprint(v)}
+	}
+
+	out := make([]string, 0, len(candidates))
+	for _, line := range candidates {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		out = append(out, line)
+	}
+
+	return out
+}
+
 const systemdScript = `[Unit]
 Description={{.Description}}
 ConditionFileIsExecutable={{.Path|cmdEscape}}
-{{range $i, $dep := .Dependencies}} 
+{{- if .StructuredDeps}}
+{{- $deps := .GroupDependenciesByType}}
+{{- if $deps.after}}After={{join $deps.after " "}}{{end}}
+{{- if $deps.before}}Before={{join $deps.before " "}}{{end}}
+{{- if $deps.require}}Requires={{join $deps.require " "}}{{end}}
+{{- if $deps.want}}Wants={{join $deps.want " "}}{{end}}
+{{- else}}
+{{range $i, $dep := .Dependencies}}
 {{$dep}} {{end}}
+{{- end}}
+{{if .OnFailureUnit}}
+# OnFailure 钩子：失败时激活的 unit 列表，可与 Windows OnFailure 语义区分
+OnFailure={{.OnFailureUnit}}
+{{end}}
 
 [Service]
-StartLimitInterval=5
-StartLimitBurst=10
+{{if gt .StartLimitIntervalSec 0}}StartLimitIntervalSec={{.StartLimitIntervalSec}}{{end}}
+{{if gt .StartLimitBurst 0}}StartLimitBurst={{.StartLimitBurst}}{{end}}
+{{- with .ExecStartPre}}
+# ExecStartPre 钩子：主进程启动前执行，支持多条 ExecStartPre= 命令
+{{range .}}ExecStartPre={{.}}
+{{end}}{{- end}}
 ExecStart={{.Path|cmdEscape}}{{range .Arguments}} {{.|cmd}}{{end}}
+{{- with .ExecStartPost}}
+# ExecStartPost 钩子：主进程启动后执行，按 systemd ExecStartPost= 语法书写
+{{range .}}ExecStartPost={{.}}
+{{end}}{{- end}}
 {{if .ChRoot}}RootDirectory={{.ChRoot|cmd}}{{end}}
 {{if .WorkingDirectory}}WorkingDirectory={{.WorkingDirectory|cmdEscape}}{{end}}
 {{if .UserName}}User={{.UserName}}{{end}}
@@ -323,8 +435,16 @@ StandardError=file:{{.LogDirectory}}/{{.Name}}.err
 {{if gt .LimitNOFILE -1 }}LimitNOFILE={{.LimitNOFILE}}{{end}}
 {{if .Restart}}Restart={{.Restart}}{{end}}
 {{if .SuccessExitStatus}}SuccessExitStatus={{.SuccessExitStatus}}{{end}}
-RestartSec=120
-EnvironmentFile=-/etc/sysconfig/{{.Name}}
+{{if .RestartSecOption}}RestartSec={{.RestartSecOption}}{{else if gt .Config.Timeout.Restart 0}}RestartSec={{.Config.Timeout.Restart.Seconds}}{{else if .RestartSecDefault}}RestartSec={{.RestartSecDefault}}{{end}}
+{{if .EnvFile}}EnvironmentFile=-{{.EnvFile}}{{end}}
+{{if .KillMode }}KillMode={{.KillMode}}{{end}}
+{{if .KillSignal }}KillSignal={{.KillSignal}}{{end}}
+{{if .TimeoutStopSec }}TimeoutStopSec={{.TimeoutStopSec}}{{else if gt .Config.Timeout.Stop 0}}TimeoutStopSec={{.Config.Timeout.Stop.Seconds}}{{end}}
+{{if gt .Config.Timeout.Start 0}}TimeoutStartSec={{.Config.Timeout.Start.Seconds}}{{end}}
+{{- with .ExecStopPost}}
+# ExecStopPost 钩子：服务停止后执行的清理命令，遵循 systemd ExecStopPost= 语法
+{{range .}}ExecStopPost={{.}}
+{{end}}{{- end}}
 
 {{range $k, $v := .EnvVars -}}
 Environment={{$k}}={{$v}}

@@ -2,68 +2,171 @@
 // Use of this source code is governed by a zlib-style
 // license that can be found in the LICENSE file.
 
-// Package service provides a simple way to create a system service.
-// Currently supports Windows, Linux/(systemd | Upstart | SysV | OpenRC), and OSX/Launchd.
+// Package service 提供跨平台的服务（守护进程）管理框架。
+// 支持 Windows、Linux(systemd/Upstart/SysV/OpenRC)、macOS launchd，自动检测交互/服务模式。
+//
+// 基本用法（Runner 接口，推荐）：
+//
+//	// 注意：New() 现在仅接受 Interface 类型，Runner 请使用 NewFromRunner。
+//	type myService struct{}
+//
+//	func (m *myService) Run(ctx context.Context) error {
+//	    <-ctx.Done()
+//	    return nil
+//	}
+//
+//	func main() {
+//	    cfg := &service.Config{Name: "myapp"}
+//	    svc, _ := service.NewFromRunner(&myService{}, cfg)
+//	    _ = svc.Run()
+//	}
+//
+// 使用 NewFromRunner（Runner 接口，推荐）：
+//
+//	type myService struct{}
+//	func (m *myService) Run(ctx context.Context) error {
+//	    <-ctx.Done()
+//	    return nil
+//	}
+//
+//	func main() {
+//	    cfg := &service.Config{Name: "myapp"}
+//	    svc, _ := service.NewFromRunner(&myService{}, cfg)
+//	    _ = svc.Run()
+//	}
+//
+// 函数式用法（ServiceRunner）：
+//
+//	runner := service.NewServiceRunner(func(ctx context.Context) error {
+//	    <-ctx.Done()
+//	    return nil
+//	})
+//	svc, _ := service.New(runner, cfg)
+//	_ = svc.Run()
+//
+// 传统用法（Interface，向后兼容）：
+//
+//	type program struct{}
+//	func (p *program) Start(s service.Service) error { go p.run(); return nil }
+//	func (p *program) run()                          { /* 业务逻辑 */ }
+//	func (p *program) Stop(s service.Service) error  { return nil }
+//
+// 简化用法说明：
+//
+// Runner 接口消除了手动管理 goroutine、channel 和 context 的样板代码。
+// 与传统 Interface 相比，减少约 80% 的代码量，同时保持相同功能。
+// NewFromRunner 会自动将 Runner 包装为 ServiceRunner 并调用 New 创建 Service。
+//
+// 三种使用方式对比：
+//
+// 1. Runner 接口（推荐）：实现 Run(ctx context.Context) error 方法
+//   - 使用 NewFromRunner，最简洁，框架自动管理生命周期
+//   - 适合大多数场景
+//
+// 2. ServiceRunner 函数式（快速原型）：传入 func(ctx context.Context) error
+//   - 使用 NewServiceRunner 创建，再用 New 构建 Service
+//   - 无需定义类型，适合快速开发，支持自定义启动/停止逻辑
+//
+// 3. Interface 传统方式（向后兼容）：实现 Start/Stop 方法
+//   - 使用 New，需手动管理 goroutine 和退出信号
+//   - 保留用于遗留代码
+//
+// 迁移指南（从传统 Interface 到 Runner）：
+//
+// 传统方式（约 30 行）：
+//
+//	type program struct {
+//	    quit chan struct{}
+//	}
+//
+//	func (p *program) Start(s service.Service) error {
+//	    p.quit = make(chan struct{})
+//	    go p.run()
+//	    return nil
+//	}
+//
+//	func (p *program) run() {
+//	    for {
+//	        select {
+//	        case <-p.quit:
+//	            return
+//	        default:
+//	            // 业务逻辑
+//	        }
+//	    }
+//	}
+//
+//	func (p *program) Stop(s service.Service) error {
+//	    close(p.quit)
+//	    return nil
+//	}
+//
+// 简化为 Runner 方式（约 10 行）：
+//
+//	type program struct{}
+//
+//	func (p *program) Run(ctx context.Context) error {
+//	    for {
+//	        select {
+//	        case <-ctx.Done():
+//	            return nil
+//	        default:
+//	            // 业务逻辑
+//	        }
+//	    }
+//	}
+//
+// 或使用 ServiceRunner（约 5 行）：
+//
+//	runner := service.NewServiceRunner(func(ctx context.Context) error {
+//	    <-ctx.Done()
+//	    return nil
+//	})
+//
+// 何时选择哪种方式：
+//   - 新项目：优先使用 Runner 接口或 ServiceRunner
+//   - 需要自定义启动/停止逻辑：使用 ServiceRunner.StartFunc/StopFunc
+//   - 需要超时控制：设置 ServiceRunner.StartTimeout/StopTimeout
+//   - 遗留代码：保持 Interface 方式，或渐进式迁移到 Runner
 //
 // Windows controls services by setting up callbacks that is non-trivial. This
-// is very different then other systems. This package provides the same API
+// is very different than other systems. This package provides the same API
 // despite the substantial differences.
 // It also can be used to detect how a program is called, from an interactive
 // terminal or from a service manager.
 //
-// Examples in the example/ folder.
+// 高级示例（结构化依赖、超时及跨平台日志配置）：
 //
-//	package main
+//	import "time"
 //
-//	import (
-//		"log"
-//
-//		"github.com/kardianos/service"
-//	)
-//
-//	var logger service.Logger
-//
-//	type program struct{}
-//
-//	func (p *program) Start(s service.Service) error {
-//		// Start should not block. Do the actual work async.
-//		go p.run()
-//		return nil
-//	}
-//	func (p *program) run() {
-//		// Do work here
-//	}
-//	func (p *program) Stop(s service.Service) error {
-//		// Stop should not block. Return with a few seconds.
-//		return nil
-//	}
-//
-//	func main() {
-//		svcConfig := &service.Config{
-//			Name:        "GoServiceTest",
-//			DisplayName: "Go Service Test",
-//			Description: "This is a test Go service.",
-//		}
-//
-//		prg := &program{}
-//		s, err := service.New(prg, svcConfig)
-//		if err != nil {
-//			log.Fatal(err)
-//		}
-//		logger, err = s.Logger(nil)
-//		if err != nil {
-//			log.Fatal(err)
-//		}
-//		err = s.Run()
-//		if err != nil {
-//			logger.Error(err)
+//	func buildConfig() *service.Config {
+//		return &service.Config{
+//			Name: "myapp",
+//			StructuredDeps: []service.Dependency{
+//				{Name: "network.target", Type: service.DependencyAfter}, // systemd/launchd 会等待网络
+//				{Name: "postgresql", Type: service.DependencyRequire},   // Windows/Systemd 映射为硬依赖
+//			},
+//			Timeout: service.TimeoutConfig{ // 0 使用各平台默认
+//				Start:   30 * time.Second,
+//				Stop:    20 * time.Second,
+//				Restart: 5 * time.Second,
+//			},
 //		}
 //	}
-package service // import "github.com/kardianos/service"
+//
+// Linux 下可使用 GenerateLogrotateConfig 写入 /etc/logrotate.d/myapp，
+// systemd 可将 GenerateSystemdJournalConfig 输出放到 /etc/systemd/journald.conf.d/，
+// Windows 则可用 GenerateWindowsEventLogConfig 输出的 PowerShell 注册事件源。
+// 平台未使用的配置安全忽略。
+package service // import "github.com/darkit/daemon"
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"strings"
+	"sync"
+	"time"
 )
 
 const (
@@ -79,6 +182,8 @@ const (
 	optionLogOutputDefault     = false
 	optionPrefix               = "Prefix"
 	optionPrefixDefault        = "application"
+	optionExitTimeOut          = "ExitTimeOut"
+	optionExitTimeOutDefault   = 0
 
 	optionRunWait            = "RunWait"
 	optionReloadSignal       = "ReloadSignal"
@@ -86,28 +191,116 @@ const (
 	optionLimitNOFILE        = "LimitNOFILE"
 	optionLimitNOFILEDefault = -1 // -1 = don't set in configuration
 	optionRestart            = "Restart"
+	optionExecStartPre       = "ExecStartPre"
+	optionExecStartPost      = "ExecStartPost"
+	optionExecStopPost       = "ExecStopPost"
+	optionOnFailureUnit      = "OnFailureUnit"
+	optionKillMode           = "KillMode"
+	optionKillSignal         = "KillSignal"
+	optionTimeoutStopSec     = "TimeoutStopSec"
 
 	optionSuccessExitStatus = "SuccessExitStatus"
 
-	optionSystemdScript = "SystemdScript"
-	optionSysvScript    = "SysvScript"
-	optionRCSScript     = "RCSScript"
-	optionUpstartScript = "UpstartScript"
-	optionLaunchdConfig = "LaunchdConfig"
-	optionOpenRCScript  = "OpenRCScript"
+	optionSystemdScript  = "SystemdScript"
+	optionSysvScript     = "SysvScript"
+	optionRCSScript      = "RCSScript"
+	optionUpstartScript  = "UpstartScript"
+	optionLaunchdConfig  = "LaunchdConfig"
+	optionOpenRCScript   = "OpenRCScript"
+	optionPreStartScript = "PreStartScript"
+	optionPostStopScript = "PostStopScript"
 
 	optionLogDirectory = "LogDirectory"
+	optionRestartSec   = "RestartSec"
 )
 
-// Status represents service status as an byte value
+// Option* 常量提供跨平台 Option Key，便于调用方避免硬编码字符串。
+const (
+	// OptionRestart systemd：控制重启策略，对应 unit Restart=。
+	OptionRestart = optionRestart
+	// OptionRestartSec systemd：重启前延迟秒数，对应 RestartSec=。
+	OptionRestartSec = optionRestartSec
+	// OptionStartLimitBurst systemd：限流窗口内允许的最大重启次数，对应 StartLimitBurst=。
+	OptionStartLimitBurst = "StartLimitBurst"
+	// OptionStartLimitIntervalSec systemd：重启限流窗口长度（秒），对应 StartLimitIntervalSec=。
+	OptionStartLimitIntervalSec = "StartLimitIntervalSec"
+	// OptionExecStartPre systemd：主进程启动前执行的命令钩子，对应 Service.ExecStartPre=。
+	OptionExecStartPre = optionExecStartPre
+	// OptionExecStartPost systemd：主进程启动后执行的命令钩子，对应 Service.ExecStartPost=。
+	OptionExecStartPost = optionExecStartPost
+	// OptionExecStopPost systemd：停止完成后的清理钩子，对应 Service.ExecStopPost=。
+	OptionExecStopPost = optionExecStopPost
+	// OptionOnFailureUnit systemd：失败时要激活的 unit（Unit.OnFailure），与 Windows 的 OptionOnFailure（SCM 重启/重启机器/无动作恢复策略）语义不同。
+	OptionOnFailureUnit = optionOnFailureUnit
+	// OptionOnFailure Windows：服务失败后的恢复动作。
+	OptionOnFailure = "OnFailure"
+	// OptionOnFailureDelay Windows：服务失败后再次尝试前的延迟。
+	OptionOnFailureDelay = "OnFailureDelay"
+	// OptionPreStartScript upstart：服务启动前执行的脚本，对应 pre-start script。
+	OptionPreStartScript = optionPreStartScript
+	// OptionPostStopScript upstart：服务停止后执行的脚本，对应 post-stop script。
+	OptionPostStopScript = optionPostStopScript
+)
+
+// Status represents service status as an byte value.
 type Status byte
 
-// Status of service represented as an byte
+// Status of service represented as an byte.
 const (
 	StatusUnknown Status = iota // Status is unable to be determined due to an error or it was not installed.
 	StatusRunning
 	StatusStopped
 )
+
+// StructuredDeps 提供跨平台的结构化依赖管理，优先于字符串形式的 Dependencies。
+//
+// 优先级：StructuredDeps > Dependencies。
+//
+// 平台支持：
+//   - Windows: 完整支持（映射到 SCM Dependencies）。
+//   - systemd: 完整支持（After/Before/Requires/Wants）。
+//   - OpenRC: 完整支持（need/use/before）。
+//   - upstart: 部分支持（start on）。
+//   - sysv: 部分支持（LSB 标签）。
+//   - launchd: 实验性（轮询等待）。
+//
+// 示例：
+//
+//	cfg := &service.Config{
+//	    Name: "myapp",
+//	    StructuredDeps: []service.Dependency{
+//	        {Name: "network.target", Type: service.DependencyAfter},
+//	        {Name: "postgresql", Type: service.DependencyRequire},
+//	    },
+//	}
+//
+// DependencyType 描述依赖关系在不同平台上的语义映射，缺省值视为 DependencyAfter。
+type DependencyType string
+
+const (
+	// DependencyAfter 表示软顺序依赖，常映射为 systemd/launchd After 或 Windows 服务依赖。
+	DependencyAfter DependencyType = "after"
+	// DependencyBefore 表示当前服务需在目标服务之前启动，映射为 systemd Before。
+	DependencyBefore DependencyType = "before"
+	// DependencyRequire 表示硬依赖，目标服务不可用时当前服务启动失败，映射为 systemd Requires 或 Windows SCM 依赖。
+	DependencyRequire DependencyType = "require"
+	// DependencyWant 表示推荐依赖，目标缺失时继续启动，映射为 systemd Wants。
+	DependencyWant DependencyType = "want"
+)
+
+// Dependency 定义结构化依赖项，Name 为目标服务名，Type 控制顺序/强度。
+type Dependency struct {
+	Name string         // 依赖服务名称
+	Type DependencyType // 依赖类型
+}
+
+// TimeoutConfig 定义服务启动、停止和重启的超时配置，0 值表示使用平台默认。
+// Start/Stop 适用于所有平台；Restart 仅 systemd/upstart 支持，用于控制重启窗口间隔。
+type TimeoutConfig struct {
+	Start   time.Duration // 启动超时时间（0=使用平台默认）
+	Stop    time.Duration // 停止超时时间（0=使用平台默认）
+	Restart time.Duration // 重启间隔时间（仅 systemd/upstart 使用，0=使用平台默认）
+}
 
 // Config provides the setup for a Service. The Name field is required.
 type Config struct {
@@ -131,6 +324,10 @@ type Config struct {
 	//     the generated service config file, will not check their correctness.
 	Dependencies []string
 
+	// StructuredDeps 使用 Dependency 定义跨平台依赖，优先于 Dependencies；空 Type 视为 DependencyAfter，
+	// Windows/systemd/OpenRC 完整支持，sysv/upstart/launchd 会忽略不支持的类型。
+	StructuredDeps []Dependency
+
 	// The following fields are not supported on Windows.
 	WorkingDirectory string // Initial working directory.
 	ChRoot           string
@@ -139,31 +336,158 @@ type Config struct {
 	Option KeyValue
 
 	EnvVars map[string]string
+
+	// Timeout 配置启动、停止、重启的超时；0 使用平台默认，Restart 仅 systemd/upstart 生效。
+	Timeout TimeoutConfig
+
+	// AllowSudoFallback 仅在缺少 start-stop-daemon 等降权能力时使用 su，默认 false 保持历史行为。
+	AllowSudoFallback bool
 }
 
+// 校验 StructuredDeps 配置
+func (c *Config) validateStructuredDeps() error {
+	for i, dep := range c.StructuredDeps {
+		if dep.Name == "" {
+			return fmt.Errorf("dependency at index %d has empty name", i)
+		}
+
+		switch dep.Type {
+		case DependencyAfter, DependencyBefore, DependencyRequire, DependencyWant:
+			// 有效类型
+		case "":
+			c.StructuredDeps[i].Type = DependencyAfter
+		default:
+			return fmt.Errorf("invalid dependency type %q for %s", dep.Type, dep.Name)
+		}
+	}
+
+	return nil
+}
+
+// 检测是否使用旧格式（systemd 完整行）
+func (c *Config) hasLegacyDependencyFormat() bool {
+	for _, dep := range c.Dependencies {
+		if strings.Contains(dep, "=") {
+			return true
+		}
+	}
+
+	return false
+}
+
+// 发出迁移警告
+func (c *Config) warnLegacyDependencies(logger Logger) {
+	if logger == nil {
+		return
+	}
+
+	if c.hasLegacyDependencyFormat() && len(c.StructuredDeps) > 0 {
+		_ = logger.Warning("使用了旧的 Dependencies 格式（含 '='），建议迁移到 StructuredDeps")
+	}
+}
+
+// 按类型分组依赖
+func (c *Config) groupDependenciesByType() map[DependencyType][]string {
+	groups := make(map[DependencyType][]string)
+	seen := make(map[DependencyType]map[string]struct{})
+
+	for _, dep := range c.StructuredDeps {
+		depType := dep.Type
+		if depType == "" {
+			depType = DependencyAfter
+		}
+
+		if dep.Name == "" {
+			continue
+		}
+
+		if _, ok := seen[depType]; !ok {
+			seen[depType] = make(map[string]struct{})
+		}
+		if _, exists := seen[depType][dep.Name]; exists {
+			continue
+		}
+
+		seen[depType][dep.Name] = struct{}{}
+		groups[depType] = append(groups[depType], dep.Name)
+	}
+
+	return groups
+}
+
+// GroupDependenciesByType 按依赖类型分组（字符串键），模板使用。
+func (c *Config) GroupDependenciesByType() map[string][]string {
+	grouped := make(map[string][]string)
+
+	for depType, names := range c.groupDependenciesByType() {
+		grouped[string(depType)] = append([]string(nil), names...)
+	}
+
+	return grouped
+}
+
+// warnUnsupportedStructuredDeps 记录当前平台不支持的依赖类型。
+func (c *Config) warnUnsupportedStructuredDeps(logger Logger, platform string, supported map[DependencyType]bool) {
+	if logger == nil || len(c.StructuredDeps) == 0 || len(supported) == 0 {
+		return
+	}
+
+	for _, dep := range c.StructuredDeps {
+		depType := dep.Type
+		if depType == "" {
+			depType = DependencyAfter
+		}
+
+		if !supported[depType] {
+			_ = logger.Warningf("%s: dependency type %q for %s is not supported and will be ignored", platform, depType, dep.Name)
+		}
+	}
+}
+
+//nolint:gochecknoglobals
 var (
+	systemMu       sync.RWMutex
 	system         System
 	systemRegistry []System
 )
 
 var (
 	// ErrNameFieldRequired is returned when Config.Name is empty.
-	ErrNameFieldRequired = errors.New("Config.Name field is required.")
+	ErrNameFieldRequired = errors.New("Config.Name field is required.") //nolint:revive
 	// ErrNoServiceSystemDetected is returned when no system was detected.
-	ErrNoServiceSystemDetected = errors.New("No service system detected.")
+	ErrNoServiceSystemDetected = errors.New("No service system detected.") //nolint:revive
 	// ErrNotInstalled is returned when the service is not installed.
 	ErrNotInstalled = errors.New("the service is not installed")
 )
 
-// New creates a new service based on a service interface and configuration.
-func New(i Interface, c *Config) (Service, error) {
+// newWithInterface 执行公共校验并调用底层 System 构造服务。
+func newWithInterface(si Interface, c *Config) (Service, error) {
 	if len(c.Name) == 0 {
 		return nil, ErrNameFieldRequired
+	}
+	if err := c.validateStructuredDeps(); err != nil {
+		return nil, err
 	}
 	if system == nil {
 		return nil, ErrNoServiceSystemDetected
 	}
-	return system.New(i, c)
+
+	return system.New(si, c)
+}
+
+// NewFromRunner 接收 Runner，自动包装为 ServiceRunner 后创建 Service。
+func NewFromRunner(r Runner, c *Config) (Service, error) {
+	if r == nil {
+		return nil, fmt.Errorf("service: Runner is nil")
+	}
+
+	sr := NewServiceRunner(r.Run)
+	return newWithInterface(sr, c)
+}
+
+// New creates a new service based on a service interface and configuration.
+func New(i Interface, c *Config) (Service, error) {
+	return newWithInterface(i, c)
 }
 
 // KeyValue provides a list of system specific options.
@@ -195,6 +519,15 @@ func New(i Interface, c *Config) (Service, error) {
 //   - OpenRCScript  string ()                 - Use custom OpenRC script.
 //
 //   - RunWait       func() (wait for SIGNAL)  - Do not install signal but wait for this function to return.
+//
+//   - 自定义函数内部使用 signal.NotifyContext 时，必须调用 defer stop() 清理资源
+//
+//   - 示例：
+//     func customWait() {
+//     ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM)
+//     defer stop()
+//     <-ctx.Done()
+//     }
 //
 //   - ReloadSignal  string () [USR1, ...]     - Signal to send on reload.
 //
@@ -231,6 +564,34 @@ func New(i Interface, c *Config) (Service, error) {
 //   - OnFailureDelayDuration  string ( "1s" )       - Delay before restarting the service, time.Duration string.
 //
 //   - OnFailureResetPeriod    int ( 10 )            - Reset period for errors, seconds.
+//
+//   - PIDFile       string () [/run/prog.pid] - Location of the PID file.
+//
+//   - LogOutput     bool   (false)            - Redirect StdErr & StandardOutPath to files.
+//
+//   - Restart       string (always)           - How shall service be restarted.
+//
+//   - SuccessExitStatus string ()             - The list of exit status that shall be considered as successful,
+//     in addition to the default ones.
+//
+//   - LogDirectory string(/var/log)           - The path to the log files directory
+//
+// * Linux (systemd)
+//   - LimitNOFILE   int    (-1)               - Maximum open files (ulimit -n)
+//     (https://serverfault.com/questions/628610/increasing-nproc-for-processes-launched-by-systemd-on-centos-7)
+//
+// * Windows
+//   - DelayedAutoStart        bool (false)                - After booting, start this service after some delay.
+//   - Password                string ()                   - Password to use when interfacing with the system service manager.
+//   - Interactive             bool (false)                - The service can interact with the desktop. (more information https://docs.microsoft.com/en-us/windows/win32/services/interactive-services)
+//   - DelayedAutoStart        bool (false)                - After booting start this service after some delay.
+//   - StartType               string ("automatic")        - Start service type. (automatic | manual | disabled)
+//   - OnFailure               string ("restart" )         - Action to perform on service failure. (restart | reboot | noaction)
+//   - OnFailureDelayDuration  string ( "1s" )             - Delay before restarting the service, time.Duration string.
+//   - OnFailureResetPeriod    int ( 10 )                  - Reset period for errors, seconds.
+//   - ExtraControls           ControlsHandler (nil, nil)  - Handle controls other than Stop and Shutdown.
+//
+//nolint:lll
 type KeyValue map[string]interface{}
 
 // bool returns the value of the given name, assuming the value is a boolean.
@@ -268,7 +629,7 @@ func (kv KeyValue) string(name string, defaultValue string) string {
 
 // float64 returns the value of the given name, assuming the value is a float64.
 // If the value isn't found or is not of the type, the defaultValue is returned.
-func (kv KeyValue) float64(name string, defaultValue float64) float64 {
+func (kv KeyValue) float64(name string, defaultValue float64) float64 { //nolint:unused
 	if v, found := kv[name]; found {
 		if castValue, is := v.(float64); is {
 			return castValue
@@ -290,6 +651,9 @@ func (kv KeyValue) funcSingle(name string, defaultValue func()) func() {
 
 // Platform returns a description of the system service.
 func Platform() string {
+	systemMu.RLock()
+	defer systemMu.RUnlock()
+
 	if system == nil {
 		return ""
 	}
@@ -299,6 +663,9 @@ func Platform() string {
 // Interactive returns false if running under the OS service manager
 // and true otherwise.
 func Interactive() bool {
+	systemMu.RLock()
+	defer systemMu.RUnlock()
+
 	if system == nil {
 		return true
 	}
@@ -307,7 +674,7 @@ func Interactive() bool {
 
 func newSystem() System {
 	for _, choice := range systemRegistry {
-		if choice.Detect() == false {
+		if !choice.Detect() {
 			continue
 		}
 		return choice
@@ -319,18 +686,27 @@ func newSystem() System {
 // SystemServices are considered in the order they are suggested.
 // Calling this may change what Interactive and Platform return.
 func ChooseSystem(a ...System) {
+	systemMu.Lock()
+	defer systemMu.Unlock()
+
 	systemRegistry = a
 	system = newSystem()
 }
 
 // ChosenSystem returns the system that service will use.
 func ChosenSystem() System {
+	systemMu.RLock()
+	defer systemMu.RUnlock()
+
 	return system
 }
 
 // AvailableSystems returns the list of system services considered
 // when choosing the system service.
 func AvailableSystems() []System {
+	systemMu.RLock()
+	defer systemMu.RUnlock()
+
 	return systemRegistry
 }
 
@@ -366,11 +742,11 @@ type System interface {
 type Interface interface {
 	// Start provides a place to initiate the service. The service doesn't
 	// signal a completed start until after this function returns, so the
-	// Start function must not take more then a few seconds at most.
+	// Start function must not take more than a few seconds at most.
 	Start(s Service) error
 
 	// Stop provides a place to clean up program execution before it is terminated.
-	// It should not take more then a few seconds to execute.
+	// It should not take more than a few seconds to execute.
 	// Stop should not call os.Exit directly in the function.
 	Stop(s Service) error
 }
@@ -385,10 +761,233 @@ type Shutdowner interface {
 	Shutdown(s Service) error
 }
 
+// Runner 接口定义了简化的服务运行模型。
+// 实现此接口的类型可以直接传递给 service.New，框架会自动将其包装为 ServiceRunner，
+// ServiceRunner 再实现 Interface 接口，完成完整的生命周期适配。
+//
+// 生命周期通过 context 管理：
+//   - Run 会在独立 goroutine 中执行
+//   - ctx 被取消时应立刻返回
+//   - 返回的 error 会被透传到 Service.Wait / Run
+//
+// 示例：
+//
+//	type MyService struct{}
+//
+//	func (s *MyService) Run(ctx context.Context) error {
+//	    ticker := time.NewTicker(time.Second)
+//	    defer ticker.Stop()
+//	    for {
+//	        select {
+//	        case <-ticker.C:
+//	            // 业务逻辑
+//	        case <-ctx.Done():
+//	            return ctx.Err()
+//	        }
+//	    }
+//	}
+type Runner interface {
+	Run(ctx context.Context) error
+}
+
+// ServiceRunner 提供函数式服务运行辅助，用于快速构建服务而无需定义完整类型。
+//
+// 支持两种使用模式：
+//   - 仅提供 RunFunc：在独立 goroutine 中运行，Stop 时取消 context
+//   - 提供 StartFunc + StopFunc：分别在启动和停止时执行自定义逻辑
+//
+// 超时配置：
+//   - StartTimeout：启动超时（默认 10 秒）
+//   - StopTimeout：停止超时（默认 10 秒）
+//
+// 示例 1（仅 RunFunc）：
+//
+//	runner := &ServiceRunner{
+//	    RunFunc: func(ctx context.Context) error {
+//	        <-ctx.Done()
+//	        return nil
+//	    },
+//	}
+//	svc, _ := service.New(runner, cfg)
+//	svc.Run()
+//
+// 示例 2（StartFunc + StopFunc）：
+//
+//	runner := &ServiceRunner{
+//	    StartFunc: func(ctx context.Context) error {
+//	        // 初始化资源
+//	        return nil
+//	    },
+//	    StopFunc: func(ctx context.Context) error {
+//	        // 清理资源
+//	        return nil
+//	    },
+//	}
+type ServiceRunner struct {
+	// RunFunc 在独立 goroutine 中运行，当 ctx 取消时应退出。
+	// 如果同时设置了 StartFunc，则 RunFunc 优先级更高。
+	RunFunc func(ctx context.Context) error
+
+	// StartFunc 在服务启动时执行，应快速返回（类似 Interface.Start）。
+	// 通常用于初始化资源，实际工作在后台 goroutine 中进行。
+	StartFunc func(ctx context.Context) error
+
+	// StopFunc 在服务停止时执行，应快速清理资源（类似 Interface.Stop）。
+	StopFunc func(ctx context.Context) error
+
+	// StartTimeout 指定启动超时时间，默认 10 秒。
+	// 超时后返回 context.DeadlineExceeded。
+	StartTimeout time.Duration
+
+	// StopTimeout 指定停止超时时间，默认 10 秒。
+	// 超时后强制取消 context。
+	StopTimeout time.Duration
+
+	// 内部状态（私有字段，由框架管理）
+	ctx    context.Context
+	cancel context.CancelFunc
+	errCh  chan error
+	done   chan struct{}
+}
+
+// NewServiceRunner 创建一个新的 ServiceRunner 实例。
+//
+// 参数：
+//   - runFunc：主运行函数，在独立 goroutine 中执行
+//
+// 返回的 ServiceRunner 使用默认超时（启动和停止各 10 秒）。
+// 可通过修改返回值的 StartTimeout 和 StopTimeout 字段自定义超时。
+//
+// 示例：
+//
+//	runner := service.NewServiceRunner(func(ctx context.Context) error {
+//	    ticker := time.NewTicker(time.Second)
+//	    defer ticker.Stop()
+//	    for {
+//	        select {
+//	        case <-ticker.C:
+//	            log.Println("tick")
+//	        case <-ctx.Done():
+//	            return nil
+//	        }
+//	    }
+//	})
+//	runner.StopTimeout = 5 * time.Second  // 自定义停止超时
+func NewServiceRunner(runFunc func(ctx context.Context) error) *ServiceRunner {
+	return &ServiceRunner{
+		RunFunc:      runFunc,
+		StartTimeout: 10 * time.Second,
+		StopTimeout:  10 * time.Second,
+	}
+}
+
+// Start 启动服务，实现 Interface.Start。
+// 如果设置了 RunFunc，会在后台 goroutine 中运行；如果设置了 StartFunc，会在当前 goroutine 中执行。
+func (r *ServiceRunner) Start(_ Service) error {
+	// 避免重复启动导致 panic：若已存在上下文，直接返回。
+	if r.ctx != nil {
+		return nil
+	}
+
+	r.ctx, r.cancel = context.WithCancel(context.Background())
+	r.errCh = make(chan error, 1)
+	r.done = make(chan struct{})
+
+	// 优先使用 RunFunc（长期运行模式）。
+	if r.RunFunc != nil {
+		go r.runWithRecovery()
+		return nil
+	}
+
+	// 否则使用 StartFunc（启动-停止模式）。
+	if r.StartFunc != nil {
+		startCtx := r.ctx
+		if r.StartTimeout > 0 {
+			var cancelStart context.CancelFunc
+			startCtx, cancelStart = context.WithTimeout(r.ctx, r.StartTimeout)
+			defer cancelStart()
+		}
+		return r.StartFunc(startCtx)
+	}
+
+	return nil
+}
+
+// Stop 停止服务，实现 Interface.Stop。
+// 取消 context 并等待 RunFunc 退出或执行 StopFunc。
+func (r *ServiceRunner) Stop(_ Service) error {
+	// 未启动直接返回，避免空指针。
+	if r.ctx == nil {
+		return nil
+	}
+
+	if r.cancel != nil {
+		r.cancel()
+	}
+
+	// 如果使用 RunFunc 模式，等待 goroutine 退出。
+	if r.RunFunc != nil {
+		stopCtx := context.Background()
+		if r.StopTimeout > 0 {
+			var cancelStop context.CancelFunc
+			stopCtx, cancelStop = context.WithTimeout(stopCtx, r.StopTimeout)
+			defer cancelStop()
+		}
+
+		select {
+		case <-r.done:
+			// 正常退出
+		case <-stopCtx.Done():
+			return stopCtx.Err()
+		}
+
+		// 非阻塞读取运行错误。
+		select {
+		case err := <-r.errCh:
+			return err
+		default:
+			return nil
+		}
+	}
+
+	// 如果使用 StartFunc/StopFunc 模式，执行 StopFunc。
+	if r.StopFunc != nil {
+		stopCtx := context.Background()
+		if r.StopTimeout > 0 {
+			var cancelStop context.CancelFunc
+			stopCtx, cancelStop = context.WithTimeout(stopCtx, r.StopTimeout)
+			defer cancelStop()
+		}
+		return r.StopFunc(stopCtx)
+	}
+
+	return nil
+}
+
+// runWithRecovery 在 goroutine 中运行 RunFunc，捕获 panic 并传播错误。
+func (r *ServiceRunner) runWithRecovery() {
+	defer close(r.done)
+	defer func() {
+		if rec := recover(); rec != nil {
+			select {
+			case r.errCh <- fmt.Errorf("panic in RunFunc: %v", rec):
+			default:
+			}
+		}
+	}()
+
+	if err := r.RunFunc(r.ctx); err != nil {
+		select {
+		case r.errCh <- err:
+		default:
+		}
+	}
+}
+
 // TODO: Add Configure to Service interface.
 
 // Service represents a service that can be run or controlled.
-type Service interface {
+type Service interface { //nolint:interfacebloat
 	// Run should be called shortly after the program entry point.
 	// After Interface.Stop has finished running, Run will stop blocking.
 	// After Run stops blocking, the program must exit shortly after.
@@ -412,7 +1011,7 @@ type Service interface {
 	Uninstall() error
 
 	// Opens and returns a system logger. If the user program is running
-	// interactively rather then as a service, the returned logger will write to
+	// interactively rather than as a service, the returned logger will write to
 	// os.Stderr. If errs is non-nil errors will be sent on errs as well as
 	// returned from Logger's functions.
 	Logger(errs chan<- error) (Logger, error)
@@ -434,29 +1033,98 @@ type Service interface {
 }
 
 // ControlAction list valid string texts to use in Control.
-var ControlAction = [5]string{"start", "stop", "restart", "install", "uninstall"}
+const (
+	ControlActionStart     = "start"
+	ControlActionStop      = "stop"
+	ControlActionRestart   = "restart"
+	ControlActionInstall   = "install"
+	ControlActionUninstall = "uninstall"
+)
 
 // Control issues control functions to the service from a given action string.
 func Control(s Service, action string) error {
 	var err error
 	switch action {
-	case ControlAction[0]:
+	case ControlActionStart:
 		err = s.Start()
-	case ControlAction[1]:
+	case ControlActionStop:
 		err = s.Stop()
-	case ControlAction[2]:
+	case ControlActionRestart:
 		err = s.Restart()
-	case ControlAction[3]:
+	case ControlActionInstall:
 		err = s.Install()
-	case ControlAction[4]:
+	case ControlActionUninstall:
 		err = s.Uninstall()
 	default:
 		err = fmt.Errorf("Unknown action %s", action)
 	}
 	if err != nil {
-		return fmt.Errorf("Failed to %s %v: %v", action, s, err)
+		return fmt.Errorf("Failed to %s %v: %w", action, s, err)
 	}
 	return nil
+}
+
+// GenerateLogrotateConfig 返回 logrotate 配置片段，可直接写入 /etc/logrotate.d/<name>。
+// 参数 name 用于推导默认日志路径（/var/log/<name>.log），logPath 留空时采用默认；仅 Linux/Unix 使用，其他平台可安全忽略。
+func GenerateLogrotateConfig(name, logPath string) string {
+	path := strings.TrimSpace(logPath)
+	if path == "" {
+		path = fmt.Sprintf("/var/log/%s.log", name)
+	}
+
+	return fmt.Sprintf(`%s {
+	daily
+	rotate 7
+	missingok
+	notifempty
+	compress
+	delaycompress
+	copytruncate
+	dateext
+	dateformat -%%Y%%m%%d
+	create 0640 root adm
+}`, path)
+}
+
+// GenerateSystemdJournalConfig 生成 systemd journald 的 drop-in 片段，放置于 /etc/systemd/journald.conf.d/<name>.conf。
+// 参数 name 作为日志目录名（默认 "service"），仅 systemd 上生效，非 systemd 平台调用后输出可忽略。
+func GenerateSystemdJournalConfig(name string) string {
+	journalName := strings.TrimSpace(name)
+	if journalName == "" {
+		journalName = "service"
+	}
+
+	return fmt.Sprintf(`[Journal]
+# 持久化存储，日志落到 /var/log/journal/%s
+Storage=persistent
+
+# 存储上限和保留期
+SystemMaxUse=1G
+SystemKeepFree=10%%
+MaxRetentionSec=2592000
+Compress=yes
+`, journalName)
+}
+
+// GenerateWindowsEventLogConfig 返回注册 Windows EventLog 源的 PowerShell 示例。
+// 参数 name 为日志名称（默认 Application），source 为空时回退为 name；仅 Windows 有意义。
+func GenerateWindowsEventLogConfig(name, source string) string {
+	logName := strings.TrimSpace(name)
+	if logName == "" {
+		logName = "Application"
+	}
+	logSource := strings.TrimSpace(source)
+	if logSource == "" {
+		logSource = logName
+	}
+
+	return fmt.Sprintf(`# 以管理员身份在 PowerShell 执行，先注册日志源
+New-EventLog -LogName "%s" -Source "%s"
+Limit-EventLog -LogName "%s" -MaximumSize 20MB -OverflowAction OverwriteAsNeeded
+
+# 写入测试日志
+Write-EventLog -LogName "%s" -Source "%s" -EntryType Information -EventId 1000 -Message "Service started"
+`, logName, logSource, logName, logName, logSource)
 }
 
 // Logger writes to the system log.

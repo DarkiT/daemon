@@ -5,6 +5,7 @@
 package service
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/signal"
@@ -47,10 +48,55 @@ type windowsService struct {
 	stopStartErr error
 }
 
+type windowsServiceHandle interface {
+	Close() error
+}
+
+type windowsServiceManager interface {
+	OpenService(name string) (windowsServiceHandle, error)
+}
+
+type mgrServiceManager struct {
+	mgr *mgr.Mgr
+}
+
+func (m mgrServiceManager) OpenService(name string) (windowsServiceHandle, error) {
+	srv, err := m.mgr.OpenService(name)
+	if err != nil {
+		return nil, err
+	}
+
+	return srv, nil
+}
+
 // WindowsLogger allows using windows specific logging methods.
 type WindowsLogger struct {
 	ev   *eventlog.Log
 	errs chan<- error
+}
+
+// ControlsHandler provides a way to set allowed controls and handle them.
+// Note that Stop and Shutdown will not be passed throw this handler, also there are no
+// Start control. User must handle Star, Stop and Shutdown with base service Interface.
+type ControlsHandler struct {
+	Changes <-chan svc.Accepted
+	Handler func(request svc.ChangeRequest) svc.Status
+}
+
+// winControls is a helper function to extract ControlsHandler from Config
+func (kv KeyValue) winControls() ControlsHandler {
+	const extraControlsName = "ExtraControls"
+	if v, found := kv[extraControlsName]; found {
+		if castValue, is := v.(ControlsHandler); is {
+			return castValue
+		}
+	}
+	return ControlsHandler{
+		Changes: nil,
+		Handler: func(req svc.ChangeRequest) svc.Status {
+			return req.CurrentStatus
+		},
+	}
 }
 
 type windowsSystem struct{}
@@ -58,12 +104,15 @@ type windowsSystem struct{}
 func (windowsSystem) String() string {
 	return version
 }
+
 func (windowsSystem) Detect() bool {
 	return true
 }
+
 func (windowsSystem) Interactive() bool {
 	return interactive
 }
+
 func (windowsSystem) New(i Interface, c *Config) (Service, error) {
 	ws := &windowsService{
 		i:      i,
@@ -172,54 +221,112 @@ func (ws *windowsService) setError(err error) {
 	defer ws.errSync.Unlock()
 	ws.stopStartErr = err
 }
+
 func (ws *windowsService) getError() error {
 	ws.errSync.Lock()
 	defer ws.errSync.Unlock()
 	return ws.stopStartErr
 }
 
-func (ws *windowsService) Execute(args []string, r <-chan svc.ChangeRequest, changes chan<- svc.Status) (bool, uint32) {
-	const cmdsAccepted = svc.AcceptStop | svc.AcceptShutdown
-	changes <- svc.Status{State: svc.StartPending}
+type changesWrapper struct {
+	change chan<- svc.Status
+	last   *svc.Status
+}
+
+func (w *changesWrapper) set(st svc.Status) {
+	w.last = &st
+	w.change <- st
+}
+
+func (w *changesWrapper) get() *svc.Status {
+	return w.last
+}
+
+func wrapChanges(ch chan<- svc.Status) *changesWrapper {
+	return &changesWrapper{
+		change: ch,
+	}
+}
+
+func (ws *windowsService) Execute(args []string, r <-chan svc.ChangeRequest, changesCh chan<- svc.Status) (bool, uint32) {
+	controls := ws.Config.Option.winControls()
+
+	changes := wrapChanges(changesCh)
+	changes.set(svc.Status{State: svc.StartPending})
 
 	if err := ws.i.Start(ws); err != nil {
 		ws.setError(err)
 		return true, 1
 	}
 
-	changes <- svc.Status{State: svc.Running, Accepts: cmdsAccepted}
-loop:
-	for {
-		c := <-r
-		switch c.Cmd {
-		case svc.Interrogate:
-			changes <- c.CurrentStatus
-		case svc.Stop:
-			changes <- svc.Status{State: svc.StopPending}
-			if err := ws.i.Stop(ws); err != nil {
-				ws.setError(err)
-				return true, 2
-			}
-			break loop
-		case svc.Shutdown:
-			changes <- svc.Status{State: svc.StopPending}
-			var err error
-			if wsShutdown, ok := ws.i.(Shutdowner); ok {
-				err = wsShutdown.Shutdown(ws)
-			} else {
-				err = ws.i.Stop(ws)
-			}
-			if err != nil {
-				ws.setError(err)
-				return true, 2
-			}
-			break loop
-		default:
-			continue loop
-		}
+	cmdsAccepted := svc.AcceptStop | svc.AcceptShutdown | svc.AcceptSessionChange | svc.AcceptPreShutdown
+	// give service a chance to init with proper accepts
+	// if it has nothing to init (or had no time to decide) we use defaults
+	select {
+	case cmdsAccepted = <-controls.Changes:
+	default:
+	}
+
+	changes.set(svc.Status{State: svc.Running, Accepts: cmdsAccepted})
+	err := ws.run(r, changes, controls)
+	if err != nil {
+		ws.setError(err)
+		return true, 2
 	}
 
 	return false, 0
+}
+
+func (ws *windowsService) run(r <-chan svc.ChangeRequest, changes *changesWrapper, controls ControlsHandler) error {
+	for {
+		select {
+		case c := <-r:
+			switch c.Cmd {
+			case svc.Interrogate:
+				changes.set(c.CurrentStatus)
+			case svc.PreShutdown:
+				changes.set(svc.Status{State: svc.StopPending})
+				if err := ws.i.Stop(ws); err != nil {
+					return err
+				}
+				return nil
+			case svc.Stop:
+				changes.set(svc.Status{State: svc.StopPending})
+				if err := ws.i.Stop(ws); err != nil {
+					return err
+				}
+				return nil
+			case svc.Shutdown:
+				changes.set(svc.Status{State: svc.StopPending})
+				var err error
+				if wsShutdown, ok := ws.i.(Shutdowner); ok {
+					err = wsShutdown.Shutdown(ws)
+				} else {
+					err = ws.i.Stop(ws)
+				}
+				if err != nil {
+					return err
+				}
+				return nil
+			default:
+				res := c.CurrentStatus
+				if controls.Handler != nil {
+					res = controls.Handler(c)
+				}
+				changes.set(res)
+			}
+
+		case accepts := <-controls.Changes:
+			st := changes.get()
+			if st == nil {
+				st = &svc.Status{
+					State: svc.Stopped,
+				}
+			}
+			st.Accepts = accepts
+			changes.set(*st)
+		}
+	}
 }
 
 func lowPrivMgr() (*mgr.Mgr, error) {
@@ -231,9 +338,24 @@ func lowPrivMgr() (*mgr.Mgr, error) {
 }
 
 func lowPrivSvc(m *mgr.Mgr, name string) (*mgr.Service, error) {
+	serviceName, err := windows.UTF16PtrFromString(name)
+	if err != nil {
+		return nil, err
+	}
+
+	h, err := windows.OpenService(
+		m.Handle, serviceName,
+		windows.SERVICE_QUERY_CONFIG|windows.SERVICE_QUERY_STATUS|windows.SERVICE_START|windows.SERVICE_STOP)
+	if err != nil {
+		return nil, err
+	}
+	return &mgr.Service{Handle: h, Name: name}, nil
+}
+
+func lowPrivSvcForQuery(m *mgr.Mgr, name string) (*mgr.Service, error) {
 	h, err := windows.OpenService(
 		m.Handle, syscall.StringToUTF16Ptr(name),
-		windows.SERVICE_QUERY_CONFIG|windows.SERVICE_QUERY_STATUS|windows.SERVICE_START|windows.SERVICE_STOP)
+		windows.SERVICE_QUERY_CONFIG|windows.SERVICE_QUERY_STATUS)
 	if err != nil {
 		return nil, err
 	}
@@ -265,6 +387,49 @@ func (ws *windowsService) setEnvironmentVariablesInRegistry() error {
 	return nil
 }
 
+// 将 StructuredDeps 转换为 Windows SCM 支持的 Dependencies 列表。
+// Windows 不区分依赖类型，DependencyBefore 会被跳过并输出警告。
+func (ws *windowsService) convertStructuredDeps() []string {
+	if len(ws.Config.StructuredDeps) == 0 {
+		return ws.Config.Dependencies
+	}
+
+	ws.Config.warnLegacyDependencies(ConsoleLogger)
+
+	deps := make([]string, 0, len(ws.Config.StructuredDeps))
+	for _, dep := range ws.Config.StructuredDeps {
+		depType := dep.Type
+		if depType == "" {
+			depType = DependencyAfter
+		}
+
+		if depType == DependencyBefore {
+			_ = ConsoleLogger.Warning("Windows does not support before dependency type: " + dep.Name)
+			continue
+		}
+
+		deps = append(deps, dep.Name)
+	}
+
+	return deps
+}
+
+// 校验依赖服务是否存在且可访问。
+func (ws *windowsService) validateDependencies(manager windowsServiceManager, deps []string) error {
+	for _, dep := range deps {
+		srv, err := manager.OpenService(dep)
+		if err != nil || srv == nil {
+			return fmt.Errorf("dependency service %s does not exist or is unreachable: %w", dep, err)
+		}
+
+		if err := srv.Close(); err != nil {
+			return fmt.Errorf("failed to stop dependency service %s: %w", dep, err)
+		}
+	}
+
+	return nil
+}
+
 func (ws *windowsService) Install() error {
 	exepath, err := ws.execPath()
 	if err != nil {
@@ -286,6 +451,9 @@ func (ws *windowsService) Install() error {
 		s.Close()
 		return fmt.Errorf("service %s already exists", ws.Name)
 	}
+
+	dependencies := ws.convertStructuredDeps()
+
 	var startType int32
 	switch ws.Option.string(StartType, ServiceStartAutomatic) {
 	case ServiceStartAutomatic:
@@ -301,13 +469,17 @@ func (ws *windowsService) Install() error {
 		serviceType = serviceType | windows.SERVICE_INTERACTIVE_PROCESS
 	}
 
+	if err := ws.validateDependencies(mgrServiceManager{mgr: m}, dependencies); err != nil {
+		return err
+	}
+
 	s, err = m.CreateService(ws.Name, exepath, mgr.Config{
 		DisplayName:      ws.DisplayName,
 		Description:      ws.Description,
 		StartType:        uint32(startType),
 		ServiceStartName: ws.UserName,
 		Password:         ws.Option.string("Password", ""),
-		Dependencies:     ws.Dependencies,
+		Dependencies:     dependencies,
 		DelayedAutoStart: ws.Option.bool("DelayedAutoStart", false),
 		ServiceType:      uint32(serviceType),
 	}, ws.Arguments...)
@@ -315,9 +487,9 @@ func (ws *windowsService) Install() error {
 		return err
 	}
 	if onFailure := ws.Option.string(OnFailure, ""); onFailure != "" {
-		var delay = 1 * time.Second
-		if d, err := time.ParseDuration(ws.Option.string(OnFailureDelayDuration, "1s")); err == nil {
-			delay = d
+		delay, err := ws.parseFailureDelay()
+		if err != nil {
+			return err
 		}
 		var actionType int
 		switch onFailure {
@@ -343,11 +515,59 @@ func (ws *windowsService) Install() error {
 	err = eventlog.InstallAsEventCreate(ws.Name, eventlog.Error|eventlog.Warning|eventlog.Info)
 	if err != nil {
 		if !strings.Contains(err.Error(), "exists") {
-			s.Delete()
-			return fmt.Errorf("SetupEventLogSource() failed: %s", err)
+			// 安装事件日志失败需回滚已创建的资源，避免脏服务与日志源残留
+			var rollbackErrs []string
+			if removeErr := eventlog.Remove(ws.Name); removeErr != nil {
+				rollbackErrs = append(rollbackErrs, fmt.Sprintf("RemoveEventLogSource failed: %v", removeErr))
+			}
+			if deleteErr := s.Delete(); deleteErr != nil {
+				rollbackErrs = append(rollbackErrs, fmt.Sprintf("service delete failed: %v", deleteErr))
+			}
+			if len(rollbackErrs) > 0 {
+				return fmt.Errorf("SetupEventLogSource() failed: %v; rollback issues: %s", err, strings.Join(rollbackErrs, "; "))
+			}
+			return fmt.Errorf("SetupEventLogSource() failed: %v", err)
 		}
 	}
 	return nil
+}
+
+func (ws *windowsService) parseFailureDelay() (time.Duration, error) {
+	if raw, ok := ws.Option[OptionOnFailureDelay]; ok {
+		switch v := raw.(type) {
+		case time.Duration:
+			if v < 0 {
+				return 0, fmt.Errorf("OnFailureDelay must not be negative: %v", v)
+			}
+			return v, nil
+		case int:
+			if v < 0 {
+				return 0, fmt.Errorf("OnFailureDelay must not be negative: %d", v)
+			}
+			return time.Duration(v) * time.Second, nil
+		case string:
+			d, err := time.ParseDuration(v)
+			if err != nil {
+				return 0, fmt.Errorf("failed to parse OnFailureDelay, expect time.Duration string: %w", err)
+			}
+			if d < 0 {
+				return 0, fmt.Errorf("OnFailureDelay must not be negative: %v", d)
+			}
+			return d, nil
+		default:
+			return 0, fmt.Errorf("OnFailureDelay unsupported type: %T", v)
+		}
+	}
+
+	delay := time.Second
+	if d, err := time.ParseDuration(ws.Option.string(OnFailureDelayDuration, "1s")); err == nil {
+		if d < 0 {
+			return 0, fmt.Errorf("OnFailureDelayDuration must not be negative: %v", d)
+		}
+		delay = d
+	}
+
+	return delay, nil
 }
 
 func (ws *windowsService) Uninstall() error {
@@ -394,11 +614,10 @@ func (ws *windowsService) Run() error {
 		return err
 	}
 
-	sigChan := make(chan os.Signal)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop() // 避免交互模式退出后遗留订阅，防止通道泄漏
 
-	signal.Notify(sigChan, os.Interrupt)
-
-	<-sigChan
+	<-ctx.Done()
 
 	return ws.i.Stop(ws)
 }
@@ -410,7 +629,7 @@ func (ws *windowsService) Status() (Status, error) {
 	}
 	defer m.Disconnect()
 
-	s, err := lowPrivSvc(m, ws.Name)
+	s, err := lowPrivSvcForQuery(m, ws.Name)
 	if err != nil {
 		if errno, ok := err.(syscall.Errno); ok && errno == errnoServiceDoesNotExist {
 			return StatusUnknown, ErrNotInstalled
@@ -456,7 +675,17 @@ func (ws *windowsService) Start() error {
 		return err
 	}
 	defer s.Close()
-	return s.Start()
+	if err := s.Start(); err != nil {
+		return err
+	}
+
+	if ws.Timeout.Start > 0 {
+		if err := ws.waitForStart(s, ws.Timeout.Start); err != nil {
+			return err
+		}
+	}
+
+	return nil
 }
 
 func (ws *windowsService) Stop() error {
@@ -496,7 +725,16 @@ func (ws *windowsService) Restart() error {
 	return s.Start()
 }
 
-func (ws *windowsService) stopWait(s *mgr.Service) error {
+type winServiceController interface {
+	Control(svc.Cmd) (svc.Status, error)
+	Query() (svc.Status, error)
+}
+
+type winStatusQuerier interface {
+	Query() (svc.Status, error)
+}
+
+func (ws *windowsService) stopWait(s winServiceController) error {
 	// First stop the service. Then wait for the service to
 	// actually stop before starting it.
 	status, err := s.Control(svc.Stop)
@@ -504,10 +742,14 @@ func (ws *windowsService) stopWait(s *mgr.Service) error {
 		return err
 	}
 
-	timeDuration := time.Millisecond * 50
+	pollInterval := 50 * time.Millisecond
+	stopTimeout := ws.Timeout.Stop
+	if stopTimeout <= 0 {
+		stopTimeout = 20 * time.Second
+	}
 
-	timeout := time.After(getStopTimeout() + (timeDuration * 2))
-	tick := time.NewTicker(timeDuration)
+	timeout := time.After(stopTimeout + (pollInterval * 2))
+	tick := time.NewTicker(pollInterval)
 	defer tick.Stop()
 
 	for status.State != svc.Stopped {
@@ -515,13 +757,38 @@ func (ws *windowsService) stopWait(s *mgr.Service) error {
 		case <-tick.C:
 			status, err = s.Query()
 			if err != nil {
-				return err
+				return fmt.Errorf("query service status failed during stop wait: %w", err)
 			}
 		case <-timeout:
-			break
+			return fmt.Errorf("service stop timeout after %v", stopTimeout) // 超时立即返回，避免死循环
 		}
 	}
 	return nil
+}
+
+func (ws *windowsService) waitForStart(s winStatusQuerier, timeout time.Duration) error {
+	pollInterval := 50 * time.Millisecond
+	timeoutCh := time.After(timeout + (pollInterval * 2))
+	tick := time.NewTicker(pollInterval)
+	defer tick.Stop()
+
+	for {
+		select {
+		case <-tick.C:
+			status, err := s.Query()
+			if err != nil {
+				return fmt.Errorf("query service status failed during start wait: %w", err)
+			}
+			switch status.State {
+			case svc.Running:
+				return nil
+			case svc.Stopped:
+				return fmt.Errorf("service stopped while waiting to reach running state")
+			}
+		case <-timeoutCh:
+			return fmt.Errorf("service start timeout after %v", timeout)
+		}
+	}
 }
 
 // getStopTimeout fetches the time before windows will kill the service.
@@ -549,6 +816,7 @@ func (ws *windowsService) Logger(errs chan<- error) (Logger, error) {
 	}
 	return ws.SystemLogger(errs)
 }
+
 func (ws *windowsService) SystemLogger(errs chan<- error) (Logger, error) {
 	el, err := eventlog.Open(ws.Name)
 	if err != nil {

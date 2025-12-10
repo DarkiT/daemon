@@ -19,7 +19,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kardianos/service"
+	service "github.com/darkit/daemon"
 )
 
 const runAsServiceArg = "RunThisAsService"
@@ -102,7 +102,7 @@ func writeReport(reportDir string, action string) {
 	err := ioutil.WriteFile(
 		filepath.Join(reportDir, fmt.Sprintf("%d-%s", timeStamp, action)),
 		b,
-		0644,
+		0o644,
 	)
 	if err != nil {
 		log.Fatal(err)

@@ -2,38 +2,47 @@ package service
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"regexp"
 	"syscall"
 	"text/template"
 	"time"
 )
 
+// 可测试的可变路径/命令。
+var (
+	openrcEtcDir     = "/etc"        //nolint:gochecknoglobals
+	openrcInitDir    = "init.d"      //nolint:gochecknoglobals
+	openrcServiceCmd = "rc-service"  //nolint:gochecknoglobals
+	openrcUpdateCmd  = "rc-update"   //nolint:gochecknoglobals
+	openrcLookPath   = exec.LookPath //nolint:gochecknoglobals
+)
+
 func isOpenRC() bool {
-	if _, err := exec.LookPath("openrc-init"); err == nil {
+	if _, err := openrcLookPath("openrc-init"); err == nil {
 		return true
 	}
-	if _, err := os.Stat("/etc/inittab"); err == nil {
-		filerc, err := os.Open("/etc/inittab")
+	if _, err := os.Stat(filepath.Join(openrcEtcDir, "inittab")); err == nil {
+		filerc, err := os.Open(filepath.Join(openrcEtcDir, "inittab"))
 		if err != nil {
 			return false
 		}
 		defer filerc.Close()
 
 		buf := new(bytes.Buffer)
-		buf.ReadFrom(filerc)
+		_, _ = buf.ReadFrom(filerc)
 		contents := buf.String()
 
 		re := regexp.MustCompile(`::sysinit:.*openrc.*sysinit`)
 		matches := re.FindStringSubmatch(contents)
-		if len(matches) > 0 {
-			return true
-		}
-		return false
+
+		return len(matches) > 0
 	}
 	return false
 }
@@ -59,9 +68,9 @@ func (s *openrc) template() *template.Template {
 	customScript := s.Option.string(optionOpenRCScript, "")
 
 	if customScript != "" {
-		return template.Must(template.New("").Funcs(tf).Parse(customScript))
+		return template.Must(template.New("").Funcs(getTemplateFunctions()).Parse(customScript))
 	}
-	return template.Must(template.New("").Funcs(tf).Parse(openRCScript))
+	return template.Must(template.New("").Funcs(getTemplateFunctions()).Parse(openRCScript))
 }
 
 func newOpenRCService(i Interface, platform string, c *Config) (Service, error) {
@@ -75,13 +84,12 @@ func newOpenRCService(i Interface, platform string, c *Config) (Service, error) 
 
 var errNoUserServiceOpenRC = errors.New("user services are not supported on OpenRC")
 
-func (s *openrc) configPath() (cp string, err error) {
+func (s *openrc) configPath() (string, error) {
 	if s.Option.bool(optionUserService, optionUserServiceDefault) {
-		err = errNoUserServiceOpenRC
-		return
+		return "", errNoUserServiceOpenRC
 	}
-	cp = "/etc/init.d/" + s.Config.Name
-	return
+
+	return filepath.Join(openrcEtcDir, openrcInitDir, s.Config.Name), nil
 }
 
 func (s *openrc) Install() error {
@@ -100,7 +108,7 @@ func (s *openrc) Install() error {
 	}
 	defer f.Close()
 
-	err = os.Chmod(confPath, 0755)
+	err = os.Chmod(confPath, 0o755)
 	if err != nil {
 		return err
 	}
@@ -110,7 +118,7 @@ func (s *openrc) Install() error {
 		return err
 	}
 
-	var to = &struct {
+	to := &struct {
 		*Config
 		Path         string
 		LogDirectory string
@@ -150,29 +158,35 @@ func (s *openrc) SystemLogger(errs chan<- error) (Logger, error) {
 	return newSysLogger(s.Name, errs)
 }
 
-func (s *openrc) Run() (err error) {
-	err = s.i.Start(s)
+func (s *openrc) Run() error {
+	err := s.i.Start(s)
 	if err != nil {
 		return err
 	}
 
 	s.Option.funcSingle(optionRunWait, func() {
-		var sigChan = make(chan os.Signal, 3)
-		signal.Notify(sigChan, syscall.SIGTERM, os.Interrupt)
-		<-sigChan
+		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
+		defer stop()
+		<-ctx.Done()
 	})()
 
 	return s.i.Stop(s)
 }
 
 func (s *openrc) Status() (Status, error) {
-	// rc-service uses the errno library for its exit codes:
-	// errno 0 = service started
-	// errno 1 = EPERM 1 Operation not permitted
-	// errno 2 = ENOENT 2 No such file or directory
-	// errno 3 = ESRCH 3 No such process
-	// for more info, see https://man7.org/linux/man-pages/man3/errno.3.html
-	_, out, err := runWithOutput("rc-service", s.Name, "status")
+	// On OpenRC, rc-service returns the following exit codes:
+	// 0 - service status successful
+	// 1 - service status failed, can be various reasons (not installed, etc)
+	// 3 - service is stopped
+	// see https://github.com/OpenRC/openrc/blob/master/src/rc-service/rc-service.c#L153-L157
+
+	// To be able to detect whether a service is installed or not, we need to try to resolve the service
+	err := run(openrcServiceCmd, "--resolve", s.Name)
+	if err != nil {
+		return StatusUnknown, ErrNotInstalled
+	}
+
+	_, out, err := runWithOutput(openrcServiceCmd, s.Name, "status")
 	if err != nil {
 		if exiterr, ok := err.(*exec.ExitError); ok {
 			// The program has exited with an exit code != 0
@@ -180,12 +194,10 @@ func (s *openrc) Status() (Status, error) {
 			switch {
 			case exitCode == 1:
 				return StatusUnknown, err
-			case exitCode == 2:
-				return StatusUnknown, ErrNotInstalled
 			case exitCode == 3:
 				return StatusStopped, nil
 			default:
-				return StatusUnknown, fmt.Errorf("unknown error: %v - %v", out, err)
+				return StatusUnknown, fmt.Errorf("unknown error: %v - %w", out, err)
 			}
 		} else {
 			return StatusUnknown, err
@@ -195,11 +207,11 @@ func (s *openrc) Status() (Status, error) {
 }
 
 func (s *openrc) Start() error {
-	return run("rc-service", s.Name, "start")
+	return run(openrcServiceCmd, s.Name, "start")
 }
 
 func (s *openrc) Stop() error {
-	return run("rc-service", s.Name, "stop")
+	return run(openrcServiceCmd, s.Name, "stop")
 }
 
 func (s *openrc) Restart() error {
@@ -216,7 +228,7 @@ func (s *openrc) runAction(action string) error {
 }
 
 func (s *openrc) run(action string, args ...string) error {
-	return run("rc-update", append([]string{action}, args...)...)
+	return run(openrcUpdateCmd, append([]string{action}, args...)...)
 }
 
 const openRCScript = `#!/sbin/openrc-run
@@ -227,17 +239,27 @@ command={{.Path|cmdEscape}}
 {{- if .Arguments }}
 command_args="{{range .Arguments}}{{.}} {{end}}"
 {{- end }}
+{{- if .UserName }}
+command_user="{{.UserName}}"
+{{- end }}
 name=$(basename $(readlink -f $command))
 supervise_daemon_args="--stdout {{.LogDirectory}}/${name}.log --stderr {{.LogDirectory}}/${name}.err"
 
 {{range $k, $v := .EnvVars -}}
-export {{$k}}={{$v}}
+export {{$k}}={{$v|shquote}}
 {{end -}}
 
-{{- if .Dependencies }}
+{{- if or .StructuredDeps .Dependencies }}
 depend() {
-{{- range $i, $dep := .Dependencies}} 
+{{- if .StructuredDeps}}
+{{- $deps := .GroupDependenciesByType}}
+{{- if $deps.require}}need {{join $deps.require " "}}{{end}}
+{{- if or $deps.after $deps.want}}use {{join (concat $deps.after $deps.want) " "}}{{end}}
+{{- if $deps.before}}before {{join $deps.before " "}}{{end}}
+{{- else if .Dependencies }}
+{{- range $i, $dep := .Dependencies}}
 {{"\t"}}{{$dep}}{{end}}
+{{- end}}
 }
 {{- end}}
 `

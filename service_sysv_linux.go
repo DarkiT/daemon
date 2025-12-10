@@ -5,14 +5,28 @@
 package service
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"text/template"
 	"time"
+)
+
+// 可注入的路径与文件操作，便于单元测试隔离真实 /etc。
+var (
+	sysvEtcDir      = "/etc"      //nolint:gochecknoglobals
+	sysvInitDirName = "init.d"    //nolint:gochecknoglobals
+	sysvRcDirFmt    = "rc%s.d"    //nolint:gochecknoglobals
+	sysvStartPrefix = "S50"       //nolint:gochecknoglobals
+	sysvStopPrefix  = "K02"       //nolint:gochecknoglobals
+	sysvMkdirAll    = os.MkdirAll //nolint:gochecknoglobals
+	sysvChmod       = os.Chmod    //nolint:gochecknoglobals
+	sysvSymlink     = os.Symlink  //nolint:gochecknoglobals
 )
 
 type sysv struct {
@@ -26,6 +40,11 @@ func newSystemVService(i Interface, platform string, c *Config) (Service, error)
 		i:        i,
 		platform: platform,
 		Config:   c,
+	}
+
+	if s.Option.bool(optionUserService, optionUserServiceDefault) {
+		// SysV 不支持用户服务，构造阶段即返回错误避免延迟暴露
+		return nil, errNoUserServiceSystemV
 	}
 
 	return s, nil
@@ -42,24 +61,23 @@ func (s *sysv) Platform() string {
 	return s.platform
 }
 
-var errNoUserServiceSystemV = errors.New("User services are not supported on SystemV.")
+var errNoUserServiceSystemV = errors.New("User services are not supported on SystemV.") //nolint:revive
 
-func (s *sysv) configPath() (cp string, err error) {
+func (s *sysv) configPath() (string, error) {
 	if s.Option.bool(optionUserService, optionUserServiceDefault) {
-		err = errNoUserServiceSystemV
-		return
+		return "", errNoUserServiceSystemV
 	}
-	cp = "/etc/init.d/" + s.Config.Name
-	return
+
+	return filepath.Join(sysvEtcDir, sysvInitDirName, s.Config.Name), nil
 }
 
 func (s *sysv) template() *template.Template {
 	customScript := s.Option.string(optionSysvScript, "")
 
 	if customScript != "" {
-		return template.Must(template.New("").Funcs(tf).Parse(customScript))
+		return template.Must(template.New("").Funcs(getTemplateFunctions()).Parse(customScript))
 	}
-	return template.Must(template.New("").Funcs(tf).Parse(sysvScript))
+	return template.Must(template.New("").Funcs(getTemplateFunctions()).Parse(sysvScript))
 }
 
 func (s *sysv) Install() error {
@@ -83,7 +101,13 @@ func (s *sysv) Install() error {
 		return err
 	}
 
-	var to = &struct {
+	if s.Option.bool(optionLogOutput, optionLogOutputDefault) {
+		if err := sysvMkdirAll(s.Option.string(optionLogDirectory, defaultLogDirectory), 0o755); err != nil {
+			return err
+		}
+	}
+
+	to := &struct {
 		*Config
 		Path         string
 		LogDirectory string
@@ -93,21 +117,30 @@ func (s *sysv) Install() error {
 		s.Option.string(optionLogDirectory, defaultLogDirectory),
 	}
 
+	s.Config.warnUnsupportedStructuredDeps(ConsoleLogger, "sysv", map[DependencyType]bool{
+		DependencyAfter:   true,
+		DependencyBefore:  true,
+		DependencyRequire: true,
+		DependencyWant:    true,
+	})
+
 	err = s.template().Execute(f, to)
 	if err != nil {
 		return err
 	}
 
-	if err = os.Chmod(confPath, 0755); err != nil {
+	if err = sysvChmod(confPath, 0o755); err != nil {
 		return err
 	}
 	for _, i := range [...]string{"2", "3", "4", "5"} {
-		if err = os.Symlink(confPath, "/etc/rc"+i+".d/S50"+s.Name); err != nil {
+		target := filepath.Join(sysvEtcDir, fmt.Sprintf(sysvRcDirFmt, i), sysvStartPrefix+s.Name)
+		if err = sysvSymlink(confPath, target); err != nil {
 			continue
 		}
 	}
 	for _, i := range [...]string{"0", "1", "6"} {
-		if err = os.Symlink(confPath, "/etc/rc"+i+".d/K02"+s.Name); err != nil {
+		target := filepath.Join(sysvEtcDir, fmt.Sprintf(sysvRcDirFmt, i), sysvStopPrefix+s.Name)
+		if err = sysvSymlink(confPath, target); err != nil {
 			continue
 		}
 	}
@@ -132,20 +165,21 @@ func (s *sysv) Logger(errs chan<- error) (Logger, error) {
 	}
 	return s.SystemLogger(errs)
 }
+
 func (s *sysv) SystemLogger(errs chan<- error) (Logger, error) {
 	return newSysLogger(s.Name, errs)
 }
 
-func (s *sysv) Run() (err error) {
-	err = s.i.Start(s)
+func (s *sysv) Run() error {
+	err := s.i.Start(s)
 	if err != nil {
 		return err
 	}
 
 	s.Option.funcSingle(optionRunWait, func() {
-		var sigChan = make(chan os.Signal, 3)
-		signal.Notify(sigChan, syscall.SIGTERM, os.Interrupt)
-		<-sigChan
+		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
+		defer stop()
+		<-ctx.Done()
 	})()
 
 	return s.i.Stop(s)
@@ -184,7 +218,9 @@ func (s *sysv) Restart() error {
 	return s.Start()
 }
 
-const sysvScript = `#!/bin/sh
+//nolint:dupword
+const sysvScript = `{{- $deps := .Config.GroupDependenciesByType -}}
+#!/bin/sh
 # For RedHat and cousins:
 # chkconfig: - 99 01
 # description: {{.Description}}
@@ -192,7 +228,11 @@ const sysvScript = `#!/bin/sh
 
 ### BEGIN INIT INFO
 # Provides:          {{.Path}}
-# Required-Start:
+# Required-Start: {{join $deps.require " "}}
+# Should-Start: {{join (concat $deps.after $deps.want) " "}}
+{{- if $deps.before}}
+# X-Start-Before: {{join $deps.before " "}}
+{{- end}}
 # Required-Stop:
 # Default-Start:     2 3 4 5
 # Default-Stop:      0 1 6
@@ -202,13 +242,15 @@ const sysvScript = `#!/bin/sh
 
 cmd="{{.Path}}{{range .Arguments}} {{.|cmd}}{{end}}"
 
+user_name="{{.UserName}}"
+
 name=$(basename $(readlink -f $0))
 pid_file="/var/run/$name.pid"
 stdout_log="{{.LogDirectory}}/$name.log"
 stderr_log="{{.LogDirectory}}/$name.err"
 
 {{range $k, $v := .EnvVars -}}
-export {{$k}}={{$v}}
+export {{$k}}={{$v|shquote}}
 {{end -}}
 
 [ -e /etc/sysconfig/$name ] && . /etc/sysconfig/$name
@@ -228,8 +270,23 @@ case "$1" in
         else
             echo "Starting $name"
             {{if .WorkingDirectory}}cd '{{.WorkingDirectory}}'{{end}}
-            $cmd >> "$stdout_log" 2>> "$stderr_log" &
-            echo $! > "$pid_file"
+			if [ -n "$user_name" ]; then
+				if command -v start-stop-daemon >/dev/null 2>&1; then
+					start-stop-daemon --start --background --make-pidfile --pidfile "$pid_file" --chuid "$user_name"{{if .WorkingDirectory}} --chdir '{{.WorkingDirectory}}'{{end}} --startas /bin/sh -- -c "$cmd >> \"$stdout_log\" 2>> \"$stderr_log\""
+{{if .AllowSudoFallback}}
+				elif command -v su >/dev/null 2>&1; then
+					child_pid=$(su -p -s /bin/sh -c "$cmd >> \"$stdout_log\" 2>> \"$stderr_log\" & echo \\\$!" "$user_name")
+					echo "$child_pid" > "$pid_file"
+{{end}}
+                else
+                    echo "Warning: start-stop-daemon not found; running as root" >&2
+                    $cmd >> "$stdout_log" 2>> "$stderr_log" &
+                    echo $! > "$pid_file"
+                fi
+            else
+                $cmd >> "$stdout_log" 2>> "$stderr_log" &
+                echo $! > "$pid_file"
+            fi
             if ! is_running; then
                 echo "Unable to start, see $stdout_log and $stderr_log"
                 exit 1
