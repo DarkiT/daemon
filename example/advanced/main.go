@@ -9,7 +9,7 @@ import (
 	"log"
 	"time"
 
-	"github.com/kardianos/service" //nolint:depguard
+	service "github.com/darkit/daemon" //nolint:depguard
 )
 
 var (

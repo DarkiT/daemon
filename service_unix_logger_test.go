@@ -12,10 +12,12 @@ func (f *fakeSyslogWriter) Err(s string) error {
 	f.calls = append(f.calls, "err:"+s)
 	return nil
 }
+
 func (f *fakeSyslogWriter) Warning(s string) error {
 	f.calls = append(f.calls, "warn:"+s)
 	return nil
 }
+
 func (f *fakeSyslogWriter) Info(s string) error {
 	f.calls = append(f.calls, "info:"+s)
 	return nil

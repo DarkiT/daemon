@@ -14,7 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 
-	"github.com/kardianos/service" //nolint:depguard
+	service "github.com/darkit/daemon" //nolint:depguard
 )
 
 // Config is the runner app config structure.
@@ -32,8 +32,10 @@ type Config struct {
 	Stdout string `json:"stdout"`
 }
 
-var logger service.Logger  //nolint:gochecknoglobals
-var runFinishedHook func() //nolint:gochecknoglobals
+var (
+	logger          service.Logger //nolint:gochecknoglobals
+	runFinishedHook func()         //nolint:gochecknoglobals
+)
 
 type program struct {
 	exit    chan struct{}

@@ -158,7 +158,7 @@
 // systemd 可将 GenerateSystemdJournalConfig 输出放到 /etc/systemd/journald.conf.d/，
 // Windows 则可用 GenerateWindowsEventLogConfig 输出的 PowerShell 注册事件源。
 // 平台未使用的配置安全忽略。
-package service // import "github.com/kardianos/service"
+package service // import "github.com/darkit/daemon"
 
 import (
 	"context"
@@ -519,13 +519,15 @@ func New(i Interface, c *Config) (Service, error) {
 //   - OpenRCScript  string ()                 - Use custom OpenRC script.
 //
 //   - RunWait       func() (wait for SIGNAL)  - Do not install signal but wait for this function to return.
-//                                              - 自定义函数内部使用 signal.NotifyContext 时，必须调用 defer stop() 清理资源
-//                                              - 示例：
-//                                                func customWait() {
-//                                                    ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM)
-//                                                    defer stop()
-//                                                    <-ctx.Done()
-//                                                }
+//
+//   - 自定义函数内部使用 signal.NotifyContext 时，必须调用 defer stop() 清理资源
+//
+//   - 示例：
+//     func customWait() {
+//     ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM)
+//     defer stop()
+//     <-ctx.Done()
+//     }
 //
 //   - ReloadSignal  string () [USR1, ...]     - Signal to send on reload.
 //

@@ -7,7 +7,7 @@
     "head_repo": "https://github.com/benoitdm-oslandia/go-service.git",
     "head_label": "benoitdm-oslandia:feat/add_github_ci",
     "base_ref": "master",
-    "html_url": "https://github.com/kardianos/service/pull/407",
+    "html_url": "https://github.com/darkit/daemon/pull/407",
     "updated_at": "2024-12-09T07:49:40Z"
   },
   {
@@ -18,7 +18,7 @@
     "head_repo": "https://github.com/AtelierNeon/kardianos-service.git",
     "head_label": "AtelierNeon:kenelin_winsvc",
     "base_ref": "master",
-    "html_url": "https://github.com/kardianos/service/pull/402",
+    "html_url": "https://github.com/darkit/daemon/pull/402",
     "updated_at": "2024-07-28T19:57:49Z"
   },
   {
@@ -29,7 +29,7 @@
     "head_repo": "https://github.com/bi-zone/go-service.git",
     "head_label": "bi-zone:win_service_accepts",
     "base_ref": "master",
-    "html_url": "https://github.com/kardianos/service/pull/394",
+    "html_url": "https://github.com/darkit/daemon/pull/394",
     "updated_at": "2024-05-21T14:39:48Z"
   },
   {
@@ -40,7 +40,7 @@
     "head_repo": "https://github.com/djmin43/service.git",
     "head_label": "djmin43:clarify-readme",
     "base_ref": "master",
-    "html_url": "https://github.com/kardianos/service/pull/388",
+    "html_url": "https://github.com/darkit/daemon/pull/388",
     "updated_at": "2024-01-21T05:56:29Z"
   },
   {
@@ -51,7 +51,7 @@
     "head_repo": "https://github.com/avoidik/service.git",
     "head_label": "avoidik:add-kill-mode-flag",
     "base_ref": "master",
-    "html_url": "https://github.com/kardianos/service/pull/387",
+    "html_url": "https://github.com/darkit/daemon/pull/387",
     "updated_at": "2024-06-15T18:23:52Z"
   },
   {
@@ -62,7 +62,7 @@
     "head_repo": "https://github.com/jnummelin/service.git",
     "head_label": "jnummelin:fix-openrc-status",
     "base_ref": "master",
-    "html_url": "https://github.com/kardianos/service/pull/376",
+    "html_url": "https://github.com/darkit/daemon/pull/376",
     "updated_at": "2023-06-27T11:50:35Z"
   },
   {
@@ -73,7 +73,7 @@
     "head_repo": "https://github.com/shaheerem/service.git",
     "head_label": "shaheerem:parameterize-RestartSec-option",
     "base_ref": "master",
-    "html_url": "https://github.com/kardianos/service/pull/374",
+    "html_url": "https://github.com/darkit/daemon/pull/374",
     "updated_at": "2025-11-19T08:49:41Z"
   },
   {
@@ -84,7 +84,7 @@
     "head_repo": "https://github.com/alextoulps/service.git",
     "head_label": "alextoulps:fix_zombie_processes",
     "base_ref": "master",
-    "html_url": "https://github.com/kardianos/service/pull/371",
+    "html_url": "https://github.com/darkit/daemon/pull/371",
     "updated_at": "2023-05-17T13:12:05Z"
   },
   {
@@ -95,7 +95,7 @@
     "head_repo": "https://github.com/gemone/service.git",
     "head_label": "gemone:fix/windows-api",
     "base_ref": "master",
-    "html_url": "https://github.com/kardianos/service/pull/367",
+    "html_url": "https://github.com/darkit/daemon/pull/367",
     "updated_at": "2023-03-29T04:48:13Z"
   },
   {
@@ -103,10 +103,10 @@
     "title": "Bump golang.org/x/sys from 0.0.0-20201015000850-e3ed0017c211 to 0.1.0",
     "user": "dependabot[bot]",
     "head_ref": "dependabot/go_modules/golang.org/x/sys-0.1.0",
-    "head_repo": "https://github.com/kardianos/service.git",
+    "head_repo": "https://github.com/darkit/daemon.git",
     "head_label": "kardianos:dependabot/go_modules/golang.org/x/sys-0.1.0",
     "base_ref": "master",
-    "html_url": "https://github.com/kardianos/service/pull/362",
+    "html_url": "https://github.com/darkit/daemon/pull/362",
     "updated_at": "2023-02-25T06:55:25Z"
   },
   {
@@ -117,7 +117,7 @@
     "head_repo": "https://github.com/netbirdio/service.git",
     "head_label": "netbirdio:create-log-dir",
     "base_ref": "master",
-    "html_url": "https://github.com/kardianos/service/pull/361",
+    "html_url": "https://github.com/darkit/daemon/pull/361",
     "updated_at": "2023-02-16T17:05:16Z"
   },
   {
@@ -128,7 +128,7 @@
     "head_repo": "https://github.com/linka-cloud/service.git",
     "head_label": "linka-cloud:systemd-env-dir",
     "base_ref": "master",
-    "html_url": "https://github.com/kardianos/service/pull/350",
+    "html_url": "https://github.com/darkit/daemon/pull/350",
     "updated_at": "2023-04-11T17:40:54Z"
   },
   {
@@ -139,7 +139,7 @@
     "head_repo": "https://github.com/aleksmaus/service.git",
     "head_label": "aleksmaus:feature/darwin_exit_timeout",
     "base_ref": "master",
-    "html_url": "https://github.com/kardianos/service/pull/330",
+    "html_url": "https://github.com/darkit/daemon/pull/330",
     "updated_at": "2022-06-23T02:04:30Z"
   },
   {
@@ -150,7 +150,7 @@
     "head_repo": "https://github.com/jiyeyuran/service.git",
     "head_label": "jiyeyuran:master",
     "base_ref": "master",
-    "html_url": "https://github.com/kardianos/service/pull/324",
+    "html_url": "https://github.com/darkit/daemon/pull/324",
     "updated_at": "2023-03-07T23:12:22Z"
   },
   {
@@ -161,7 +161,7 @@
     "head_repo": "https://github.com/kvii/service.git",
     "head_label": "kvii:patch-2",
     "base_ref": "master",
-    "html_url": "https://github.com/kardianos/service/pull/316",
+    "html_url": "https://github.com/darkit/daemon/pull/316",
     "updated_at": "2022-01-19T01:43:29Z"
   },
   {
@@ -172,7 +172,7 @@
     "head_repo": "https://github.com/kvii/service.git",
     "head_label": "kvii:patch-1",
     "base_ref": "master",
-    "html_url": "https://github.com/kardianos/service/pull/315",
+    "html_url": "https://github.com/darkit/daemon/pull/315",
     "updated_at": "2022-01-19T00:51:54Z"
   },
   {
@@ -183,7 +183,7 @@
     "head_repo": "https://github.com/djmin43/service.git",
     "head_label": "djmin43:djmin43/fix-readme",
     "base_ref": "master",
-    "html_url": "https://github.com/kardianos/service/pull/304",
+    "html_url": "https://github.com/darkit/daemon/pull/304",
     "updated_at": "2021-11-23T22:15:29Z"
   },
   {
@@ -194,7 +194,7 @@
     "head_repo": "https://github.com/djdv/service.git",
     "head_label": "djdv:fix/systemd",
     "base_ref": "master",
-    "html_url": "https://github.com/kardianos/service/pull/288",
+    "html_url": "https://github.com/darkit/daemon/pull/288",
     "updated_at": "2021-07-22T16:52:01Z"
   },
   {
@@ -205,7 +205,7 @@
     "head_repo": "https://github.com/djdv/service.git",
     "head_label": "djdv:fix/macos-status",
     "base_ref": "master",
-    "html_url": "https://github.com/kardianos/service/pull/287",
+    "html_url": "https://github.com/darkit/daemon/pull/287",
     "updated_at": "2021-07-22T16:52:55Z"
   },
   {
@@ -216,7 +216,7 @@
     "head_repo": "https://github.com/djdv/service.git",
     "head_label": "djdv:fix/windows",
     "base_ref": "master",
-    "html_url": "https://github.com/kardianos/service/pull/268",
+    "html_url": "https://github.com/darkit/daemon/pull/268",
     "updated_at": "2021-07-19T14:39:28Z"
   },
   {
@@ -227,7 +227,7 @@
     "head_repo": "https://github.com/behrmann/service.git",
     "head_label": "behrmann:unitseachpath",
     "base_ref": "master",
-    "html_url": "https://github.com/kardianos/service/pull/260",
+    "html_url": "https://github.com/darkit/daemon/pull/260",
     "updated_at": "2025-03-12T16:08:37Z"
   },
   {
@@ -238,7 +238,7 @@
     "head_repo": "https://github.com/saracen/service.git",
     "head_label": "saracen:preshutdown",
     "base_ref": "master",
-    "html_url": "https://github.com/kardianos/service/pull/257",
+    "html_url": "https://github.com/darkit/daemon/pull/257",
     "updated_at": "2023-09-06T05:42:18Z"
   },
   {
@@ -249,7 +249,7 @@
     "head_repo": "https://github.com/jasmingacic/service.git",
     "head_label": "jasmingacic:configpath",
     "base_ref": "master",
-    "html_url": "https://github.com/kardianos/service/pull/255",
+    "html_url": "https://github.com/darkit/daemon/pull/255",
     "updated_at": "2021-01-21T14:19:01Z"
   },
   {
@@ -260,7 +260,7 @@
     "head_repo": "https://github.com/jamesx04/service.git",
     "head_label": "jamesx04:win-session-change",
     "base_ref": "master",
-    "html_url": "https://github.com/kardianos/service/pull/230",
+    "html_url": "https://github.com/darkit/daemon/pull/230",
     "updated_at": "2020-07-22T08:38:39Z"
   }
 ]

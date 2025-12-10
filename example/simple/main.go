@@ -8,7 +8,7 @@ package main
 import (
 	"log"
 
-	"github.com/kardianos/service" //nolint:depguard
+	service "github.com/darkit/daemon" //nolint:depguard
 )
 
 var logger service.Logger //nolint:gochecknoglobals

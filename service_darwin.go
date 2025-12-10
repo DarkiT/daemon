@@ -173,7 +173,7 @@ func (s *darwinLaunchdService) Install() error {
 
 	if s.userService {
 		// Ensure that ~/Library/LaunchAgents exists.
-		err = os.MkdirAll(filepath.Dir(confPath), 0700)
+		err = os.MkdirAll(filepath.Dir(confPath), 0o700)
 		if err != nil {
 			return err
 		}
@@ -200,7 +200,7 @@ func (s *darwinLaunchdService) render(wr io.Writer) error {
 	}
 
 	stdOutPath, stdErrPath, _ := s.getLogPaths()
-	var to = &struct {
+	to := &struct {
 		*Config
 		Path string
 		// ProgramArguments 用于 launchd ProgramArguments，可能包含等待脚本包装后的命令。

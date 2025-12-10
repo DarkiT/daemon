@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kardianos/service"
+	service "github.com/darkit/daemon"
 )
 
 type stubService struct{}

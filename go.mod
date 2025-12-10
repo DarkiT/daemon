@@ -1,4 +1,4 @@
-module github.com/kardianos/service
+module github.com/darkit/daemon
 
 go 1.24.0
 

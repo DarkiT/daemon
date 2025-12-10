@@ -7,14 +7,14 @@ package service_test
 import (
 	"context"
 	"log"
+	"math"
 	"os"
 	"runtime"
-	"math"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/kardianos/service" //nolint:depguard
+	service "github.com/darkit/daemon" //nolint:depguard
 	"github.com/stretchr/testify/require"
 )
 

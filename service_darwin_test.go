@@ -17,7 +17,6 @@ import (
 )
 
 func TestDarwinLaunchdRender(t *testing.T) {
-
 	base := Config{
 		Name:             "ServiceName",
 		DisplayName:      "ServiceDisplayName",
@@ -128,5 +127,4 @@ func TestDarwinLaunchdRender(t *testing.T) {
 			}
 		})
 	}
-
 }

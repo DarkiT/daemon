@@ -1,6 +1,6 @@
 # API 参考（godoc 风格）
 
-以下内容基于 `github.com/kardianos/service` 当前代码编写，注释采用 GoDoc 风格，便于直接粘贴到源码或内部 Wiki。示例涵盖常见平台差异与最佳实践。
+以下内容基于 `github.com/darkit/daemon` 当前代码编写，注释采用 GoDoc 风格，便于直接粘贴到源码或内部 Wiki。示例涵盖常见平台差异与最佳实践。
 
 ## 1. StructuredDeps API
 
@@ -33,19 +33,22 @@ type Dependency struct {
 - 旧格式兼容：当同时存在 `StructuredDeps` 与含 `=` 的 `Dependencies` 时，仅以 `StructuredDeps` 生效并记录警告。
 
 **平台差异**
+
 - Windows：支持 `after/require/want`；`before` 被忽略并输出警告，最终映射到 SCM `Dependencies`。
 - systemd：完整映射到 `After/Before/Requires/Wants`。
-- OpenRC：`need`←`require`，`use`←`after|want`，`before` 直接写入 `before`。 
+- OpenRC：`need`←`require`，`use`←`after|want`，`before` 直接写入 `before`。
 - sysv：写入 LSB 头部的 `Required-Start` / `Should-Start` / `X-Start-Before`。
 - upstart：仅支持 `after(require)` → `start on started`，其他类型忽略并告警。
 - launchd：实验性软等待脚本，仅处理 `after` 与 `require`，其余类型仅告警。
 
 **最佳实践**
+
 - Linux 优先用 `StructuredDeps`，避免手写 unit 行；同时删除含 `=` 的旧 `Dependencies`。
 - Windows 如需“启动前必须有 X”，设置 `DependencyRequire`；如仅需排序，用 `DependencyAfter`。
 - 避免在跨平台配置中使用 `DependencyBefore`（Windows 不支持）。
 
 **使用场景示例**
+
 ```go
 // systemd：等待网络与 PostgreSQL，缺一则启动失败。
 cfg := &service.Config{
@@ -81,17 +84,20 @@ type TimeoutConfig struct {
 ```
 
 **0 值行为**
+
 - systemd：`RestartSec` 默认 120s；`TimeoutStartSec/StopSec` 省略即用 systemd 默认。
 - Windows：Start 不等待；Stop 使用注册表 `WaitToKillServiceTimeout`，找不到时 20s。
 - launchd：`Stop`→`ExitTimeOut`，`Restart`→`ThrottleInterval`，0 则不写入。
 - upstart：仅 `Restart` 作为 `post-stop` 间隔；Start/Stop 仍由 init 默认值。
 
 **配置建议**
+
 - CPU/IO 密集启动（如 JVM）设置 `Start=60s`；但避免过大，防止管理器误判卡死。
 - 对幂等停止流程（需完成清理）设置 `Stop=30s`，并与业务超时对齐。
 - 高频崩溃服务将 `Restart` 调整到 10–30s，配合 `StartLimit*` 避免重启风暴。
 
 **使用场景示例**
+
 ```go
 // systemd：慢启动 + 慢优雅关停。
 cfg.Timeout = service.TimeoutConfig{Start: 45 * time.Second, Stop: 30 * time.Second, Restart: 15 * time.Second}
@@ -136,11 +142,13 @@ const (
 ```
 
 **平台差异要点**
+
 - systemd 执行 `OptionExec*` 时遵循原样字符串，不做 shell 包装；注意转义与绝对路径。
 - `OptionOnFailureUnit` 仅 systemd 有效，与 Windows 的 `OptionOnFailure` 含义不同，勿混用同一配置。
 - Windows 的 `OnFailureDelay` 接受 `time.Duration`、`int`（秒）、字符串；负值会报错。
 
 **使用场景示例**
+
 ```go
 // systemd：启前检查磁盘，失败激活告警单元。
 cfg.Option = service.KeyValue{
@@ -185,6 +193,7 @@ func GenerateWindowsEventLogConfig(name, source string) string
 ```
 
 **使用场景示例**
+
 ```go
 // Linux：安装后写入 logrotate
 cfg := service.GenerateLogrotateConfig("myapp", "/var/log/myapp.log")

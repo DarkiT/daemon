@@ -14,20 +14,25 @@ import (
 	"text/template"
 )
 
-const version = "freebsd"
-const configDir = "/usr/local/etc/rc.d"
+const (
+	version   = "freebsd"
+	configDir = "/usr/local/etc/rc.d"
+)
 
 type freebsdSystem struct{}
 
 func (freebsdSystem) String() string {
 	return version
 }
+
 func (freebsdSystem) Detect() bool {
 	return true
 }
+
 func (freebsdSystem) Interactive() bool {
 	return interactive
 }
+
 func (freebsdSystem) New(i Interface, c *Config) (Service, error) {
 	s := &freebsdService{
 		i:      i,
@@ -91,7 +96,7 @@ func (s *freebsdService) template() *template.Template {
 }
 
 func (s *freebsdService) configPath() (string, error) {
-	if oserr := os.MkdirAll(configDir, 0755); oserr != nil {
+	if oserr := os.MkdirAll(configDir, 0o755); oserr != nil {
 		return "", oserr
 	}
 
@@ -120,7 +125,7 @@ func (s *freebsdService) Install() error {
 	}
 	defer f.Close()
 
-	var to = &struct {
+	to := &struct {
 		*Config
 		Path string
 	}{
@@ -133,7 +138,7 @@ func (s *freebsdService) Install() error {
 		return err
 	}
 
-	if err = os.Chmod(confPath, 0755); err != nil {
+	if err = os.Chmod(confPath, 0o755); err != nil {
 		return err
 	}
 

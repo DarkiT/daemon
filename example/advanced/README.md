@@ -1,6 +1,6 @@
 # 高级示例（StructuredDeps + TimeoutConfig + 生命周期钩子）
 
-本示例演示如何在 `github.com/kardianos/service` 中同时配置：
+本示例演示如何在 `github.com/darkit/daemon` 中同时配置：
 
 - **StructuredDeps**：跨平台描述服务依赖，替代旧的 `Dependencies` 字符串格式。
 - **TimeoutConfig**：显式控制启动 / 停止 / 重启等待时间。

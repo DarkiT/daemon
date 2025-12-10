@@ -26,12 +26,15 @@ type solarisSystem struct{}
 func (solarisSystem) String() string {
 	return version
 }
+
 func (solarisSystem) Detect() bool {
 	return true
 }
+
 func (solarisSystem) Interactive() bool {
 	return interactive
 }
+
 func (solarisSystem) New(i Interface, c *Config) (Service, error) {
 	s := &solarisService{
 		i:      i,
@@ -133,7 +136,7 @@ func (s *solarisService) Install() error {
 	if err := xml.EscapeText(escaped, []byte(s.DisplayName)); err == nil {
 		Display = escaped.String()
 	}
-	var to = &struct {
+	to := &struct {
 		*Config
 		Prefix  string
 		Display string
@@ -203,9 +206,11 @@ func (s *solarisService) Status() (Status, error) {
 func (s *solarisService) Start() error {
 	return run("/usr/sbin/svcadm", "enable", s.getFMRI())
 }
+
 func (s *solarisService) Stop() error {
 	return run("/usr/sbin/svcadm", "disable", s.getFMRI())
 }
+
 func (s *solarisService) Restart() error {
 	err := s.Stop()
 	if err != nil {
@@ -238,6 +243,7 @@ func (s *solarisService) Logger(errs chan<- error) (Logger, error) {
 	}
 	return s.SystemLogger(errs)
 }
+
 func (s *solarisService) SystemLogger(errs chan<- error) (Logger, error) {
 	return newSysLogger(s.Name, errs)
 }

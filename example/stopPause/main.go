@@ -10,11 +10,13 @@ import (
 	"os"
 	"time"
 
-	"github.com/kardianos/service" //nolint:depguard
+	service "github.com/darkit/daemon" //nolint:depguard
 )
 
-var logger service.Logger        //nolint:gochecknoglobals
-var stopDelay = time.Second * 13 //nolint:gochecknoglobals
+var (
+	logger    service.Logger     //nolint:gochecknoglobals
+	stopDelay = time.Second * 13 //nolint:gochecknoglobals
+)
 
 type program struct{}
 

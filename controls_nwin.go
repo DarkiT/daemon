@@ -4,5 +4,4 @@
 package service
 
 // ControlsHandler is a stub of windows specific helper for common code.
-type ControlsHandler struct {
-}
+type ControlsHandler struct{}

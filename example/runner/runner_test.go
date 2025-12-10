@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/kardianos/service"
+	service "github.com/darkit/daemon"
 )
 
 func TestMain(m *testing.M) {

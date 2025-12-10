@@ -14,12 +14,14 @@ import (
 	"sync"
 	"time"
 
-	"github.com/kardianos/service" //nolint:depguard
+	service "github.com/darkit/daemon" //nolint:depguard
 )
 
-var logger service.Logger               //nolint:gochecknoglobals
-var logTickerDuration = 2 * time.Second //nolint:gochecknoglobals
-var loggerMu sync.RWMutex               //nolint:gochecknoglobals
+var (
+	logger            service.Logger    //nolint:gochecknoglobals
+	logTickerDuration = 2 * time.Second //nolint:gochecknoglobals
+	loggerMu          sync.RWMutex      //nolint:gochecknoglobals
+)
 
 func setLogger(l service.Logger) {
 	loggerMu.Lock()
