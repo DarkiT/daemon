@@ -5,6 +5,7 @@
 package service
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -213,9 +214,9 @@ func (s *upstart) Run() error {
 	}
 
 	s.Option.funcSingle(optionRunWait, func() {
-		sigChan := make(chan os.Signal, 3)
-		signal.Notify(sigChan, syscall.SIGTERM, os.Interrupt)
-		<-sigChan
+		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
+		defer stop()
+		<-ctx.Done()
 	})()
 
 	return s.i.Stop(s)

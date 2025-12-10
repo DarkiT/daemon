@@ -5,6 +5,7 @@
 package service
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -442,11 +443,10 @@ func (s *darwinLaunchdService) Run() error {
 	}
 
 	s.Option.funcSingle(optionRunWait, func() {
-		var sigChan = make(chan os.Signal, 3)
-		// 停止信号订阅以防 Run 重入或多次调用导致 goroutine 泄漏
-		defer signal.Stop(sigChan)
-		signal.Notify(sigChan, syscall.SIGTERM, os.Interrupt)
-		<-sigChan
+		ctx, stop := signal.NotifyContext(context.Background(),
+			syscall.SIGTERM, os.Interrupt)
+		defer stop()
+		<-ctx.Done()
 	})()
 
 	return s.i.Stop(s)

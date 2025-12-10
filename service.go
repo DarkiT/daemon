@@ -519,6 +519,13 @@ func New(i Interface, c *Config) (Service, error) {
 //   - OpenRCScript  string ()                 - Use custom OpenRC script.
 //
 //   - RunWait       func() (wait for SIGNAL)  - Do not install signal but wait for this function to return.
+//                                              - 自定义函数内部使用 signal.NotifyContext 时，必须调用 defer stop() 清理资源
+//                                              - 示例：
+//                                                func customWait() {
+//                                                    ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM)
+//                                                    defer stop()
+//                                                    <-ctx.Done()
+//                                                }
 //
 //   - ReloadSignal  string () [USR1, ...]     - Signal to send on reload.
 //

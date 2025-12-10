@@ -5,6 +5,7 @@
 package service
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/signal"
@@ -609,12 +610,10 @@ func (ws *windowsService) Run() error {
 		return err
 	}
 
-	sigChan := make(chan os.Signal)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop() // 避免交互模式退出后遗留订阅，防止通道泄漏
 
-	signal.Notify(sigChan, os.Interrupt)
-	defer signal.Stop(sigChan) // 避免交互模式退出后遗留订阅，防止通道泄漏
-
-	<-sigChan
+	<-ctx.Done()
 
 	return ws.i.Stop(ws)
 }

@@ -8,6 +8,8 @@ import (
 	"context"
 	"log"
 	"os"
+	"runtime"
+	"math"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -89,6 +91,60 @@ func (p *program) run() {
 func (p *program) Stop(_ service.Service) error {
 	p.numStopped.Add(1)
 	return nil
+}
+
+// TestSignalHandlingNoLeaks ensures Run/Stop cycles do not leak goroutines when signal handling is involved.
+func TestSignalHandlingNoLeaks(t *testing.T) {
+	origRegistry := append([]service.System(nil), service.AvailableSystems()...)
+	origChosen := service.ChosenSystem()
+	reset := func() {
+		if len(origRegistry) > 0 {
+			service.ChooseSystem(origRegistry...)
+			return
+		}
+		if origChosen != nil {
+			service.ChooseSystem(origChosen)
+			return
+		}
+		service.ChooseSystem()
+	}
+
+	service.ChooseSystem(&testSystem{svc: &noopService{}})
+	t.Cleanup(reset)
+
+	cfg := &service.Config{Name: "test_no_leaks"}
+	prg := &program{}
+	svc, err := service.New(prg, cfg)
+	require.NoError(t, err)
+
+	// 记录基准 goroutine 数量
+	runtime.GC()
+	time.Sleep(100 * time.Millisecond)
+	baseline := runtime.NumGoroutine()
+
+	// 模拟 10 次 Run/Stop 循环
+	for i := 0; i < 10; i++ {
+		done := make(chan struct{})
+		go func() {
+			_ = svc.Run()
+			close(done)
+		}()
+
+		time.Sleep(50 * time.Millisecond)
+		_ = svc.Stop()
+		<-done
+	}
+
+	// 强制 GC 清理
+	runtime.GC()
+	time.Sleep(100 * time.Millisecond)
+	final := runtime.NumGoroutine()
+
+	// 允许 ±2 个 goroutine 的波动
+	if math.Abs(float64(final-baseline)) > 2 {
+		t.Errorf("Goroutine leak detected: baseline=%d, final=%d (delta=%d)",
+			baseline, final, final-baseline)
+	}
 }
 
 type testRunner struct{}

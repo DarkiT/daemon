@@ -5,6 +5,7 @@
 package service
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -288,10 +289,9 @@ func (s *systemd) Run() error {
 	}
 
 	s.Option.funcSingle(optionRunWait, func() {
-		sigChan := make(chan os.Signal, 3)
-		signal.Notify(sigChan, syscall.SIGTERM, os.Interrupt)
-		defer signal.Stop(sigChan) // 防止重复 Run 时通知泄漏
-		<-sigChan
+		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
+		defer stop()
+		<-ctx.Done()
 	})()
 
 	return s.i.Stop(s)
