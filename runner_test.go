@@ -184,7 +184,7 @@ func TestRunnerInterfaceAdapter(t *testing.T) {
 
 	cfg := &Config{Name: "test-adapter"}
 
-	svc, err := New(&customRunner{}, cfg)
+	svc, err := NewFromRunner(&customRunner{}, cfg)
 	require.NoError(t, err)
 	require.NotNil(t, svc)
 

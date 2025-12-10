@@ -116,10 +116,78 @@ func TestNewWithRunnerInterface(t *testing.T) {
 
 	cfg := &service.Config{Name: "test-integration"}
 
-	svc, err := service.New(&testRunner{}, cfg)
+	svc, err := service.NewFromRunner(&testRunner{}, cfg)
 	require.NoError(t, err)
 	require.NotNil(t, svc)
 	require.IsType(t, &noopService{}, svc)
+}
+
+func TestNewFromRunner(t *testing.T) {
+	origRegistry := append([]service.System(nil), service.AvailableSystems()...)
+	origChosen := service.ChosenSystem()
+
+	reset := func() {
+		if len(origRegistry) > 0 {
+			service.ChooseSystem(origRegistry...)
+		} else if origChosen != nil {
+			service.ChooseSystem(origChosen)
+		} else {
+			service.ChooseSystem()
+		}
+	}
+
+	t.Run("success", func(t *testing.T) {
+		t.Cleanup(reset)
+		sys := &testSystem{svc: &noopService{}}
+		service.ChooseSystem(sys)
+
+		cfg := &service.Config{Name: "runner-success"}
+		svc, err := service.NewFromRunner(&testRunner{}, cfg)
+		require.NoError(t, err)
+		require.NotNil(t, svc)
+		require.IsType(t, &noopService{}, svc)
+	})
+
+	t.Run("nil runner", func(t *testing.T) {
+		t.Cleanup(reset)
+		cfg := &service.Config{Name: "runner-nil"}
+		_, err := service.NewFromRunner(nil, cfg)
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "Runner is nil")
+	})
+
+	t.Run("empty name", func(t *testing.T) {
+		t.Cleanup(reset)
+		sys := &testSystem{svc: &noopService{}}
+		service.ChooseSystem(sys)
+
+		cfg := &service.Config{}
+		_, err := service.NewFromRunner(&testRunner{}, cfg)
+		require.ErrorIs(t, err, service.ErrNameFieldRequired)
+	})
+
+	t.Run("structured deps error", func(t *testing.T) {
+		t.Cleanup(reset)
+		sys := &testSystem{svc: &noopService{}}
+		service.ChooseSystem(sys)
+
+		cfg := &service.Config{
+			Name:           "runner-deps",
+			StructuredDeps: []service.Dependency{{Name: "", Type: service.DependencyAfter}},
+		}
+		_, err := service.NewFromRunner(&testRunner{}, cfg)
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "dependency at index 0 has empty name")
+	})
+
+	t.Run("no system detected", func(t *testing.T) {
+		t.Cleanup(reset)
+		service.ChooseSystem()
+
+		cfg := &service.Config{Name: "runner-nosys"}
+		_, err := service.NewFromRunner(&testRunner{}, cfg)
+		require.ErrorIs(t, err, service.ErrNoServiceSystemDetected)
+	})
 }
 
 type testSystem struct {

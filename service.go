@@ -7,6 +7,7 @@
 //
 // 基本用法（Runner 接口，推荐）：
 //
+//	// 注意：New() 现在仅接受 Interface 类型，Runner 请使用 NewFromRunner。
 //	type myService struct{}
 //
 //	func (m *myService) Run(ctx context.Context) error {
@@ -16,7 +17,21 @@
 //
 //	func main() {
 //	    cfg := &service.Config{Name: "myapp"}
-//	    svc, _ := service.New(&myService{}, cfg)
+//	    svc, _ := service.NewFromRunner(&myService{}, cfg)
+//	    _ = svc.Run()
+//	}
+//
+// 使用 NewFromRunner（Runner 接口，推荐）：
+//
+//	type myService struct{}
+//	func (m *myService) Run(ctx context.Context) error {
+//	    <-ctx.Done()
+//	    return nil
+//	}
+//
+//	func main() {
+//	    cfg := &service.Config{Name: "myapp"}
+//	    svc, _ := service.NewFromRunner(&myService{}, cfg)
 //	    _ = svc.Run()
 //	}
 //
@@ -40,20 +55,20 @@
 //
 // Runner 接口消除了手动管理 goroutine、channel 和 context 的样板代码。
 // 与传统 Interface 相比，减少约 80% 的代码量，同时保持相同功能。
-// 框架自动将 Runner 接口实现适配为 ServiceRunner，无需手动包装。
+// NewFromRunner 会自动将 Runner 包装为 ServiceRunner 并调用 New 创建 Service。
 //
 // 三种使用方式对比：
 //
 // 1. Runner 接口（推荐）：实现 Run(ctx context.Context) error 方法
-//   - 最简洁，框架自动管理生命周期
+//   - 使用 NewFromRunner，最简洁，框架自动管理生命周期
 //   - 适合大多数场景
 //
 // 2. ServiceRunner 函数式（快速原型）：传入 func(ctx context.Context) error
-//   - 无需定义类型，适合快速开发
-//   - 支持自定义启动/停止逻辑
+//   - 使用 NewServiceRunner 创建，再用 New 构建 Service
+//   - 无需定义类型，适合快速开发，支持自定义启动/停止逻辑
 //
 // 3. Interface 传统方式（向后兼容）：实现 Start/Stop 方法
-//   - 需要手动管理 goroutine 和退出信号
+//   - 使用 New，需手动管理 goroutine 和退出信号
 //   - 保留用于遗留代码
 //
 // 迁移指南（从传统 Interface 到 Runner）：
@@ -445,21 +460,8 @@ var (
 	ErrNotInstalled = errors.New("the service is not installed")
 )
 
-// New creates a new service based on a service interface and configuration.
-func New(i any, c *Config) (Service, error) {
-	// 自动适配 Runner 接口：将 Runner 实现包装为 ServiceRunner，
-	// 从而享受自动生命周期管理（goroutine、context、panic 恢复）。
-	if runner, ok := i.(Runner); ok {
-		if _, isServiceRunner := i.(*ServiceRunner); !isServiceRunner {
-			i = NewServiceRunner(runner.Run)
-		}
-	}
-
-	si, ok := i.(Interface)
-	if !ok {
-		return nil, fmt.Errorf("service: type %T does not implement Interface", i)
-	}
-
+// newWithInterface 执行公共校验并调用底层 System 构造服务。
+func newWithInterface(si Interface, c *Config) (Service, error) {
 	if len(c.Name) == 0 {
 		return nil, ErrNameFieldRequired
 	}
@@ -469,7 +471,23 @@ func New(i any, c *Config) (Service, error) {
 	if system == nil {
 		return nil, ErrNoServiceSystemDetected
 	}
+
 	return system.New(si, c)
+}
+
+// NewFromRunner 接收 Runner，自动包装为 ServiceRunner 后创建 Service。
+func NewFromRunner(r Runner, c *Config) (Service, error) {
+	if r == nil {
+		return nil, fmt.Errorf("service: Runner is nil")
+	}
+
+	sr := NewServiceRunner(r.Run)
+	return newWithInterface(sr, c)
+}
+
+// New creates a new service based on a service interface and configuration.
+func New(i Interface, c *Config) (Service, error) {
+	return newWithInterface(i, c)
 }
 
 // KeyValue provides a list of system specific options.
