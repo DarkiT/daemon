@@ -105,6 +105,10 @@ case "$1" in
     esac
     ;;
   list-unit-files)
+    if [ -n "${SYSTEMCTL_UNIT_OUTPUT:-}" ]; then
+      printf "%s\n" "$SYSTEMCTL_UNIT_OUTPUT"
+      exit 0
+    fi
     if [ "${SYSTEMCTL_UNIT_PRESENT:-1}" = "1" ]; then
       echo "$4"
     fi
@@ -209,6 +213,21 @@ func TestSystemdInstallAndRunActions(t *testing.T) {
 
 	if err := svc.Uninstall(); err != nil {
 		t.Fatalf("Uninstall err: %v", err)
+	}
+}
+
+func TestSystemdStatusDoesNotMatchSubstringUnit(t *testing.T) {
+	tmp := t.TempDir()
+	setupFakeSystemctl(t, tmp, filepath.Join(tmp, "systemctl.log"))
+	t.Setenv("PATH", tmp+":"+os.Getenv("PATH"))
+	t.Setenv("HOME", tmp)
+	t.Setenv("SYSTEMCTL_STATUS", "inactive")
+	t.Setenv("SYSTEMCTL_UNIT_OUTPUT", "testsvc-helper.service enabled")
+
+	svc := newSystemdSvc(t, KeyValue{optionUserService: true})
+	stat, err := svc.Status()
+	if !errors.Is(err, ErrNotInstalled) || stat != StatusUnknown {
+		t.Fatalf("expected not installed for substring-only match, got %v err %v", stat, err)
 	}
 }
 

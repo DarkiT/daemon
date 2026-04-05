@@ -56,3 +56,50 @@ func TestIsInContainerError(t *testing.T) {
 		t.Fatalf("expected error on missing cgroup file")
 	}
 }
+
+func TestIsInteractiveContainerizedSystemdService(t *testing.T) {
+	tmp := t.TempDir()
+	oldCgroup, oldMount, oldDocker := cgroupFile, mountInfoFile, dockerEnvFile
+	oldPPID, oldProcName := linuxGetPPID, linuxProcName
+	defer func() {
+		cgroupFile, mountInfoFile, dockerEnvFile = oldCgroup, oldMount, oldDocker
+		linuxGetPPID, linuxProcName = oldPPID, oldProcName
+	}()
+
+	cgroupFile = filepath.Join(tmp, "cgroup")
+	mountInfoFile = filepath.Join(tmp, "mountinfo")
+	dockerEnvFile = filepath.Join(tmp, ".dockerenv")
+	_ = os.WriteFile(cgroupFile, []byte("1:name=systemd:/docker/demo"), 0o644)
+	_ = os.WriteFile(mountInfoFile, []byte(""), 0o644)
+	_ = os.WriteFile(dockerEnvFile, []byte(""), 0o644)
+
+	linuxGetPPID = func() int { return 1 }
+	linuxProcName = func(pid int) (string, error) {
+		if pid != 1 {
+			t.Fatalf("unexpected pid lookup: %d", pid)
+		}
+		return "systemd", nil
+	}
+
+	interactive, err := isInteractive()
+	if err != nil {
+		t.Fatalf("isInteractive err: %v", err)
+	}
+	if interactive {
+		t.Fatalf("expected non-interactive when container is managed by systemd")
+	}
+}
+
+func TestAvailableSystemsIncludesProcd(t *testing.T) {
+	found := false
+	for _, sys := range AvailableSystems() {
+		if sys.String() == "linux-procd" {
+			found = true
+			break
+		}
+	}
+
+	if !found {
+		t.Fatalf("expected linux-procd in available systems")
+	}
+}

@@ -30,7 +30,7 @@ func TestRunInterrupt(t *testing.T) {
 
 	go func() {
 		<-time.After(1 * time.Second)
-		interruptProcess()
+		interruptProcess(t)
 	}()
 
 	go func() {
@@ -208,8 +208,21 @@ func TestNewFromRunner(t *testing.T) {
 		t.Cleanup(reset)
 		cfg := &service.Config{Name: "runner-nil"}
 		_, err := service.NewFromRunner(nil, cfg)
-		require.Error(t, err)
-		require.Contains(t, err.Error(), "Runner is nil")
+		require.ErrorIs(t, err, service.ErrNilRunner)
+	})
+
+	t.Run("typed nil runner", func(t *testing.T) {
+		t.Cleanup(reset)
+		cfg := &service.Config{Name: "runner-typed-nil"}
+		var runner *testRunner
+		_, err := service.NewFromRunner(runner, cfg)
+		require.ErrorIs(t, err, service.ErrNilRunner)
+	})
+
+	t.Run("nil config", func(t *testing.T) {
+		t.Cleanup(reset)
+		_, err := service.NewFromRunner(&testRunner{}, nil)
+		require.ErrorIs(t, err, service.ErrNilConfig)
 	})
 
 	t.Run("empty name", func(t *testing.T) {
@@ -243,6 +256,39 @@ func TestNewFromRunner(t *testing.T) {
 		cfg := &service.Config{Name: "runner-nosys"}
 		_, err := service.NewFromRunner(&testRunner{}, cfg)
 		require.ErrorIs(t, err, service.ErrNoServiceSystemDetected)
+	})
+}
+
+func TestNewRejectsNilInputs(t *testing.T) {
+	origRegistry := append([]service.System(nil), service.AvailableSystems()...)
+	origChosen := service.ChosenSystem()
+	service.ChooseSystem(&testSystem{svc: &noopService{}})
+	t.Cleanup(func() {
+		if len(origRegistry) > 0 {
+			service.ChooseSystem(origRegistry...)
+		} else if origChosen != nil {
+			service.ChooseSystem(origChosen)
+		} else {
+			service.ChooseSystem()
+		}
+	})
+
+	cfg := &service.Config{Name: "test-nil-inputs"}
+
+	t.Run("nil config", func(t *testing.T) {
+		_, err := service.New(&program{}, nil)
+		require.ErrorIs(t, err, service.ErrNilConfig)
+	})
+
+	t.Run("nil interface", func(t *testing.T) {
+		_, err := service.New(nil, cfg)
+		require.ErrorIs(t, err, service.ErrNilServiceInterface)
+	})
+
+	t.Run("typed nil interface", func(t *testing.T) {
+		var prg *program
+		_, err := service.New(prg, cfg)
+		require.ErrorIs(t, err, service.ErrNilServiceInterface)
 	})
 }
 

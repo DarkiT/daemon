@@ -10,9 +10,10 @@ package service_test
 import (
 	"log"
 	"os"
+	"testing"
 )
 
-func interruptProcess() {
+func interruptProcess(_ *testing.T) {
 	pid := os.Getpid()
 	p, err := os.FindProcess(pid)
 	if err != nil {

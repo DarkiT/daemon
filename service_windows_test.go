@@ -23,6 +23,8 @@ func TestTimeout(t *testing.T) {
 type fakeWinService struct {
 	statuses   []svc.Status
 	idx        int
+	startErr   error
+	startCalls int
 	controlErr error
 	queryErr   error
 }
@@ -50,6 +52,11 @@ func (s *fakeWinService) Query() (svc.Status, error) {
 	st := s.statuses[s.idx]
 	s.idx++
 	return st, nil
+}
+
+func (s *fakeWinService) Start(...string) error {
+	s.startCalls++
+	return s.startErr
 }
 
 func TestWindowsStopTimeout(t *testing.T) {
@@ -134,6 +141,61 @@ func TestWindowsStartTimeout(t *testing.T) {
 				}
 			} else if err != nil {
 				t.Fatalf("unexpected error: %v", err)
+			}
+		})
+	}
+}
+
+func TestWindowsRestartWait(t *testing.T) {
+	cases := []struct {
+		name       string
+		svc        *fakeWinService
+		timeout    time.Duration
+		wantErr    bool
+		wantSubstr string
+	}{
+		{
+			name: "restart waits until running",
+			svc: &fakeWinService{statuses: []svc.Status{
+				{State: svc.StopPending},
+				{State: svc.Stopped},
+				{State: svc.StartPending},
+				{State: svc.Running},
+			}},
+			timeout: 200 * time.Millisecond,
+		},
+		{
+			name: "restart surfaces start timeout",
+			svc: &fakeWinService{statuses: []svc.Status{
+				{State: svc.StopPending},
+				{State: svc.Stopped},
+				{State: svc.StartPending},
+				{State: svc.StartPending},
+			}},
+			timeout:    120 * time.Millisecond,
+			wantErr:    true,
+			wantSubstr: "start timeout",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ws := &windowsService{Config: &Config{Timeout: TimeoutConfig{Start: tc.timeout, Stop: tc.timeout}}}
+			err := ws.restartWait(tc.svc)
+
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("expected error")
+				}
+				if tc.wantSubstr != "" && !strings.Contains(err.Error(), tc.wantSubstr) {
+					t.Fatalf("expected error containing %q, got %v", tc.wantSubstr, err)
+				}
+			} else if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+
+			if tc.svc.startCalls != 1 {
+				t.Fatalf("expected Start to be called once, got %d", tc.svc.startCalls)
 			}
 		})
 	}

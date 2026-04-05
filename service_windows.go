@@ -442,10 +442,6 @@ func (ws *windowsService) Install() error {
 	}
 	defer m.Disconnect()
 
-	if err := ws.setEnvironmentVariablesInRegistry(); err != nil {
-		return err
-	}
-
 	s, err := m.OpenService(ws.Name)
 	if err == nil {
 		s.Close()
@@ -486,6 +482,15 @@ func (ws *windowsService) Install() error {
 	if err != nil {
 		return err
 	}
+	defer s.Close()
+
+	if err := ws.setEnvironmentVariablesInRegistry(); err != nil {
+		if deleteErr := s.Delete(); deleteErr != nil {
+			return fmt.Errorf("failed setting environment variables: %v; rollback delete failed: %v", err, deleteErr)
+		}
+		return err
+	}
+
 	if onFailure := ws.Option.string(OnFailure, ""); onFailure != "" {
 		delay, err := ws.parseFailureDelay()
 		if err != nil {
@@ -511,7 +516,6 @@ func (ws *windowsService) Install() error {
 			return err
 		}
 	}
-	defer s.Close()
 	err = eventlog.InstallAsEventCreate(ws.Name, eventlog.Error|eventlog.Warning|eventlog.Info)
 	if err != nil {
 		if !strings.Contains(err.Error(), "exists") {
@@ -717,12 +721,7 @@ func (ws *windowsService) Restart() error {
 	}
 	defer s.Close()
 
-	err = ws.stopWait(s)
-	if err != nil {
-		return err
-	}
-
-	return s.Start()
+	return ws.restartWait(s)
 }
 
 type winServiceController interface {
@@ -732,6 +731,16 @@ type winServiceController interface {
 
 type winStatusQuerier interface {
 	Query() (svc.Status, error)
+}
+
+type winStarter interface {
+	Start(...string) error
+}
+
+type winRestartController interface {
+	winServiceController
+	winStatusQuerier
+	winStarter
 }
 
 func (ws *windowsService) stopWait(s winServiceController) error {
@@ -763,6 +772,24 @@ func (ws *windowsService) stopWait(s winServiceController) error {
 			return fmt.Errorf("service stop timeout after %v", stopTimeout) // 超时立即返回，避免死循环
 		}
 	}
+	return nil
+}
+
+func (ws *windowsService) restartWait(s winRestartController) error {
+	if err := ws.stopWait(s); err != nil {
+		return err
+	}
+
+	if err := s.Start(); err != nil {
+		return err
+	}
+
+	if ws.Timeout.Start > 0 {
+		if err := ws.waitForStart(s, ws.Timeout.Start); err != nil {
+			return err
+		}
+	}
+
 	return nil
 }
 

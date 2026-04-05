@@ -164,6 +164,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"sync"
 	"time"
@@ -454,14 +455,40 @@ var (
 var (
 	// ErrNameFieldRequired is returned when Config.Name is empty.
 	ErrNameFieldRequired = errors.New("Config.Name field is required.") //nolint:revive
+	// ErrNilConfig is returned when Config is nil.
+	ErrNilConfig = errors.New("Config is nil") //nolint:revive
+	// ErrNilServiceInterface is returned when Interface is nil.
+	ErrNilServiceInterface = errors.New("service Interface is nil") //nolint:revive
+	// ErrNilRunner is returned when Runner is nil.
+	ErrNilRunner = errors.New("service: Runner is nil") //nolint:revive
 	// ErrNoServiceSystemDetected is returned when no system was detected.
 	ErrNoServiceSystemDetected = errors.New("No service system detected.") //nolint:revive
 	// ErrNotInstalled is returned when the service is not installed.
 	ErrNotInstalled = errors.New("the service is not installed")
 )
 
+func isNilValue(v interface{}) bool {
+	if v == nil {
+		return true
+	}
+
+	rv := reflect.ValueOf(v)
+	switch rv.Kind() {
+	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice:
+		return rv.IsNil()
+	default:
+		return false
+	}
+}
+
 // newWithInterface 执行公共校验并调用底层 System 构造服务。
 func newWithInterface(si Interface, c *Config) (Service, error) {
+	if c == nil {
+		return nil, ErrNilConfig
+	}
+	if isNilValue(si) {
+		return nil, ErrNilServiceInterface
+	}
 	if len(c.Name) == 0 {
 		return nil, ErrNameFieldRequired
 	}
@@ -477,8 +504,8 @@ func newWithInterface(si Interface, c *Config) (Service, error) {
 
 // NewFromRunner 接收 Runner，自动包装为 ServiceRunner 后创建 Service。
 func NewFromRunner(r Runner, c *Config) (Service, error) {
-	if r == nil {
-		return nil, fmt.Errorf("service: Runner is nil")
+	if isNilValue(r) {
+		return nil, ErrNilRunner
 	}
 
 	sr := NewServiceRunner(r.Run)
@@ -844,6 +871,7 @@ type ServiceRunner struct {
 	StopTimeout time.Duration
 
 	// 内部状态（私有字段，由框架管理）
+	mu     sync.Mutex
 	ctx    context.Context
 	cancel context.CancelFunc
 	errCh  chan error
@@ -881,33 +909,63 @@ func NewServiceRunner(runFunc func(ctx context.Context) error) *ServiceRunner {
 	}
 }
 
+func (r *ServiceRunner) resetLocked() {
+	r.ctx = nil
+	r.cancel = nil
+	r.errCh = nil
+	r.done = nil
+}
+
+func (r *ServiceRunner) resetIfCurrent(ctx context.Context) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	if r.ctx == ctx {
+		r.resetLocked()
+	}
+}
+
 // Start 启动服务，实现 Interface.Start。
 // 如果设置了 RunFunc，会在后台 goroutine 中运行；如果设置了 StartFunc，会在当前 goroutine 中执行。
 func (r *ServiceRunner) Start(_ Service) error {
+	r.mu.Lock()
 	// 避免重复启动导致 panic：若已存在上下文，直接返回。
 	if r.ctx != nil {
+		r.mu.Unlock()
 		return nil
 	}
 
-	r.ctx, r.cancel = context.WithCancel(context.Background())
-	r.errCh = make(chan error, 1)
-	r.done = make(chan struct{})
+	ctx, cancel := context.WithCancel(context.Background())
+	errCh := make(chan error, 1)
+	done := make(chan struct{})
+	r.ctx = ctx
+	r.cancel = cancel
+	r.errCh = errCh
+	r.done = done
+	runFunc := r.RunFunc
+	startFunc := r.StartFunc
+	startTimeout := r.StartTimeout
+	r.mu.Unlock()
 
 	// 优先使用 RunFunc（长期运行模式）。
-	if r.RunFunc != nil {
-		go r.runWithRecovery()
+	if runFunc != nil {
+		go r.runWithRecovery(ctx, runFunc, errCh, done)
 		return nil
 	}
 
 	// 否则使用 StartFunc（启动-停止模式）。
-	if r.StartFunc != nil {
-		startCtx := r.ctx
-		if r.StartTimeout > 0 {
+	if startFunc != nil {
+		startCtx := ctx
+		if startTimeout > 0 {
 			var cancelStart context.CancelFunc
-			startCtx, cancelStart = context.WithTimeout(r.ctx, r.StartTimeout)
+			startCtx, cancelStart = context.WithTimeout(ctx, startTimeout)
 			defer cancelStart()
 		}
-		return r.StartFunc(startCtx)
+		if err := startFunc(startCtx); err != nil {
+			cancel()
+			r.resetIfCurrent(ctx)
+			return err
+		}
 	}
 
 	return nil
@@ -916,69 +974,85 @@ func (r *ServiceRunner) Start(_ Service) error {
 // Stop 停止服务，实现 Interface.Stop。
 // 取消 context 并等待 RunFunc 退出或执行 StopFunc。
 func (r *ServiceRunner) Stop(_ Service) error {
+	r.mu.Lock()
 	// 未启动直接返回，避免空指针。
 	if r.ctx == nil {
+		r.mu.Unlock()
 		return nil
 	}
+	ctx := r.ctx
+	cancel := r.cancel
+	errCh := r.errCh
+	done := r.done
+	runFunc := r.RunFunc
+	stopFunc := r.StopFunc
+	stopTimeout := r.StopTimeout
+	r.mu.Unlock()
 
-	if r.cancel != nil {
-		r.cancel()
+	if cancel != nil {
+		cancel()
 	}
 
 	// 如果使用 RunFunc 模式，等待 goroutine 退出。
-	if r.RunFunc != nil {
+	if runFunc != nil {
 		stopCtx := context.Background()
-		if r.StopTimeout > 0 {
+		if stopTimeout > 0 {
 			var cancelStop context.CancelFunc
-			stopCtx, cancelStop = context.WithTimeout(stopCtx, r.StopTimeout)
+			stopCtx, cancelStop = context.WithTimeout(stopCtx, stopTimeout)
 			defer cancelStop()
 		}
 
 		select {
-		case <-r.done:
+		case <-done:
 			// 正常退出
 		case <-stopCtx.Done():
 			return stopCtx.Err()
 		}
 
 		// 非阻塞读取运行错误。
+		var runErr error
 		select {
-		case err := <-r.errCh:
-			return err
+		case runErr = <-errCh:
 		default:
-			return nil
 		}
+		r.resetIfCurrent(ctx)
+		return runErr
 	}
 
 	// 如果使用 StartFunc/StopFunc 模式，执行 StopFunc。
-	if r.StopFunc != nil {
+	if stopFunc != nil {
 		stopCtx := context.Background()
-		if r.StopTimeout > 0 {
+		if stopTimeout > 0 {
 			var cancelStop context.CancelFunc
-			stopCtx, cancelStop = context.WithTimeout(stopCtx, r.StopTimeout)
+			stopCtx, cancelStop = context.WithTimeout(stopCtx, stopTimeout)
 			defer cancelStop()
 		}
-		return r.StopFunc(stopCtx)
+		if err := stopFunc(stopCtx); err != nil {
+			return err
+		}
+		r.resetIfCurrent(ctx)
+		return nil
 	}
 
+	r.resetIfCurrent(ctx)
 	return nil
 }
 
 // runWithRecovery 在 goroutine 中运行 RunFunc，捕获 panic 并传播错误。
-func (r *ServiceRunner) runWithRecovery() {
-	defer close(r.done)
+func (r *ServiceRunner) runWithRecovery(ctx context.Context, runFunc func(context.Context) error, errCh chan error, done chan struct{}) {
+	defer close(done)
 	defer func() {
 		if rec := recover(); rec != nil {
 			select {
-			case r.errCh <- fmt.Errorf("panic in RunFunc: %v", rec):
+			case errCh <- fmt.Errorf("panic in RunFunc: %v", rec):
 			default:
 			}
 		}
 	}()
 
-	if err := r.RunFunc(r.ctx); err != nil {
+	if err := runFunc(ctx); err != nil {
 		select {
-		case r.errCh <- err:
+		case errCh <- err:
 		default:
 		}
 	}

@@ -16,6 +16,8 @@ var (
 	cgroupFile    = "/proc/1/cgroup"       //nolint:gochecknoglobals
 	mountInfoFile = "/proc/self/mountinfo" //nolint:gochecknoglobals
 	dockerEnvFile = "/.dockerenv"          //nolint:gochecknoglobals
+	linuxGetPPID  = os.Getppid             //nolint:gochecknoglobals
+	linuxProcName = binaryName             //nolint:gochecknoglobals
 )
 
 type linuxSystemService struct {
@@ -59,6 +61,15 @@ func init() { //nolint:gochecknoinits
 				return is
 			},
 			new: newUpstartService,
+		},
+		linuxSystemService{
+			name:   "linux-procd",
+			detect: isProcd,
+			interactive: func() bool {
+				is, _ := isInteractive()
+				return is
+			},
+			new: newProcdService,
 		},
 		linuxSystemService{
 			name:   "linux-openrc",
@@ -110,17 +121,30 @@ func isInteractive() (bool, error) {
 		return false, err
 	}
 
-	if inContainer {
+	ppid := linuxGetPPID()
+	if ppid == 1 {
+		procName, err := linuxProcName(1)
+		if err != nil {
+			return inContainer, nil
+		}
+		return !isLinuxServiceManagerProcess(procName), nil
+	}
+
+	procName, err := linuxProcName(ppid)
+	if err != nil {
 		return true, nil
 	}
 
-	ppid := os.Getppid()
-	if ppid == 1 {
-		return false, nil
-	}
+	return !isLinuxServiceManagerProcess(procName), nil
+}
 
-	binary, _ := binaryName(ppid)
-	return binary != "systemd", nil
+func isLinuxServiceManagerProcess(name string) bool {
+	switch strings.TrimSpace(name) {
+	case "systemd", "init", "openrc-init", "procd", "runsvdir", "s6-svscan":
+		return true
+	default:
+		return false
+	}
 }
 
 // isInContainer checks if the service is being executed in docker or lxc

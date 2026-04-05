@@ -312,7 +312,7 @@ func (s *systemd) Status() (Status, error) {
 		if exitCode == 0 && err != nil {
 			return StatusUnknown, err
 		}
-		if strings.Contains(out, s.Name) {
+		if systemdUnitListed(out, s.unitName()) {
 			// unit file exists, installed but not running
 			return StatusStopped, nil
 		}
@@ -325,6 +325,20 @@ func (s *systemd) Status() (Status, error) {
 	default:
 		return StatusUnknown, ErrNotInstalled
 	}
+}
+
+func systemdUnitListed(out, unitName string) bool {
+	for _, line := range strings.Split(out, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) == 0 {
+			continue
+		}
+		if fields[0] == unitName {
+			return true
+		}
+	}
+
+	return false
 }
 
 func (s *systemd) Start() error {

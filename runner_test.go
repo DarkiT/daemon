@@ -213,6 +213,92 @@ func TestRunnerConcurrency(t *testing.T) {
 	require.NoError(t, runner.Stop(svc)) // 重复停止应安全返回
 }
 
+func TestRunnerRestartAfterStop(t *testing.T) {
+	rs := &runnerSystem{}
+	withRunnerSystem(t, rs)
+
+	var runs atomic.Int32
+	runner := NewServiceRunner(func(ctx context.Context) error {
+		runs.Add(1)
+		<-ctx.Done()
+		return nil
+	})
+
+	cfg := &Config{Name: "test-restart-after-stop"}
+	svc, err := New(runner, cfg)
+	require.NoError(t, err)
+
+	require.NoError(t, runner.Start(svc))
+	require.NoError(t, runner.Stop(svc))
+	require.NoError(t, runner.Start(svc))
+	require.NoError(t, runner.Stop(svc))
+	require.EqualValues(t, 2, runs.Load())
+}
+
+func TestRunnerStartErrorResetsState(t *testing.T) {
+	rs := &runnerSystem{}
+	withRunnerSystem(t, rs)
+
+	var attempts atomic.Int32
+	runner := &ServiceRunner{
+		StartFunc: func(ctx context.Context) error {
+			if attempts.Add(1) == 1 {
+				return errors.New("boom")
+			}
+			return nil
+		},
+		StopFunc: func(ctx context.Context) error {
+			return nil
+		},
+	}
+
+	cfg := &Config{Name: "test-start-error-reset"}
+	svc, err := New(runner, cfg)
+	require.NoError(t, err)
+
+	err = runner.Start(svc)
+	require.EqualError(t, err, "boom")
+
+	require.NoError(t, runner.Start(svc))
+	require.NoError(t, runner.Stop(svc))
+	require.EqualValues(t, 2, attempts.Load())
+}
+
+func TestRunnerConcurrentStartStop(t *testing.T) {
+	rs := &runnerSystem{}
+	withRunnerSystem(t, rs)
+
+	runner := NewServiceRunner(func(ctx context.Context) error {
+		<-ctx.Done()
+		return nil
+	})
+
+	cfg := &Config{Name: "test-concurrent-start-stop"}
+	svc, err := New(runner, cfg)
+	require.NoError(t, err)
+
+	var wg sync.WaitGroup
+	errCh := make(chan error, 32)
+	for i := 0; i < 16; i++ {
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			errCh <- runner.Start(svc)
+		}()
+		go func() {
+			defer wg.Done()
+			errCh <- runner.Stop(svc)
+		}()
+	}
+
+	wg.Wait()
+	close(errCh)
+	for err := range errCh {
+		require.NoError(t, err)
+	}
+	require.NoError(t, runner.Stop(svc))
+}
+
 type traditionalService struct {
 	started bool
 }

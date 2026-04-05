@@ -8,10 +8,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"regexp"
+	"strings"
 	"syscall"
 	"text/template"
 	"time"
@@ -102,6 +105,31 @@ func (s *solarisService) template() *template.Template {
 	}
 }
 
+func (s *solarisService) methodScriptPath() string {
+	prefix := strings.Trim(strings.NewReplacer("/", "-", ":", "-").Replace(s.Prefix), "-")
+	if prefix == "" {
+		prefix = optionPrefixDefault
+	}
+
+	return filepath.Join("/lib/svc/method", prefix+"-"+s.Config.Name)
+}
+
+func solarisShellCommand(path string, args []string) string {
+	parts := make([]string, 0, len(args)+1)
+	parts = append(parts, shellQuote(path))
+	for _, arg := range args {
+		parts = append(parts, shellQuote(arg))
+	}
+
+	return "exec " + strings.Join(parts, " ")
+}
+
+func (s *solarisService) methodTemplate() *template.Template {
+	return template.Must(template.New("solaris-method").Funcs(template.FuncMap{
+		"shquote": shellQuote,
+	}).Parse(solarisMethodScript))
+}
+
 func (s *solarisService) configPath() (string, error) {
 	return "/lib/svc/manifest/" + s.Prefix + "/" + s.Config.Name + ".xml", nil
 }
@@ -111,14 +139,58 @@ func (s *solarisService) getFMRI() string {
 }
 
 func (s *solarisService) Install() error {
-	// write start script
 	confPath, err := s.configPath()
 	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(confPath), 0o755); err != nil {
 		return err
 	}
 	_, err = os.Stat(confPath)
 	if err == nil {
 		return fmt.Errorf("Manifest already exists: %s", confPath)
+	}
+
+	path, err := s.execPath()
+	if err != nil {
+		return err
+	}
+	methodPath := s.methodScriptPath()
+	if err := os.MkdirAll(filepath.Dir(methodPath), 0o755); err != nil {
+		return err
+	}
+	Display := ""
+	escaped := &bytes.Buffer{}
+	if err := xml.EscapeText(escaped, []byte(s.DisplayName)); err == nil {
+		Display = escaped.String()
+	}
+
+	methodFile, err := os.Create(methodPath)
+	if err != nil {
+		return err
+	}
+
+	methodData := &struct {
+		*Config
+		Path       string
+		Command    string
+		MethodPath string
+	}{
+		Config:     s.Config,
+		Path:       path,
+		Command:    solarisShellCommand(path, s.Config.Arguments),
+		MethodPath: methodPath,
+	}
+
+	if err := s.methodTemplate().Execute(methodFile, methodData); err != nil {
+		_ = methodFile.Close()
+		return err
+	}
+	if err := methodFile.Close(); err != nil {
+		return err
+	}
+	if err := os.Chmod(methodPath, 0o755); err != nil {
+		return err
 	}
 
 	f, err := os.Create(confPath)
@@ -127,25 +199,22 @@ func (s *solarisService) Install() error {
 	}
 	defer f.Close()
 
-	path, err := s.execPath()
-	if err != nil {
-		return err
-	}
-	Display := ""
-	escaped := &bytes.Buffer{}
-	if err := xml.EscapeText(escaped, []byte(s.DisplayName)); err == nil {
-		Display = escaped.String()
-	}
 	to := &struct {
 		*Config
-		Prefix  string
-		Display string
-		Path    string
+		Prefix              string
+		Display             string
+		Path                string
+		MethodPath          string
+		StartTimeoutSeconds int
+		StopTimeoutSeconds  int
 	}{
-		s.Config,
-		s.Prefix,
-		Display,
-		path,
+		Config:              s.Config,
+		Prefix:              s.Prefix,
+		Display:             Display,
+		Path:                path,
+		MethodPath:          methodPath,
+		StartTimeoutSeconds: solarisTimeoutSeconds(s.Config.Timeout.Start, 60),
+		StopTimeoutSeconds:  solarisTimeoutSeconds(s.Config.Timeout.Stop, 60),
 	}
 
 	err = s.template().Execute(f, to)
@@ -171,6 +240,11 @@ func (s *solarisService) Uninstall() error {
 	}
 	err = os.Remove(confPath)
 	if err != nil {
+		return err
+	}
+
+	methodPath := s.methodScriptPath()
+	if err := os.Remove(methodPath); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 
@@ -204,20 +278,15 @@ func (s *solarisService) Status() (Status, error) {
 }
 
 func (s *solarisService) Start() error {
-	return run("/usr/sbin/svcadm", "enable", s.getFMRI())
+	return run("/usr/sbin/svcadm", "enable", "-s", s.getFMRI())
 }
 
 func (s *solarisService) Stop() error {
-	return run("/usr/sbin/svcadm", "disable", s.getFMRI())
+	return run("/usr/sbin/svcadm", "disable", "-s", s.getFMRI())
 }
 
 func (s *solarisService) Restart() error {
-	err := s.Stop()
-	if err != nil {
-		return err
-	}
-	time.Sleep(50 * time.Millisecond)
-	return s.Start()
+	return run("/usr/sbin/svcadm", "restart", "-s", s.getFMRI())
 }
 
 func (s *solarisService) Run() error {
@@ -246,6 +315,19 @@ func (s *solarisService) Logger(errs chan<- error) (Logger, error) {
 
 func (s *solarisService) SystemLogger(errs chan<- error) (Logger, error) {
 	return newSysLogger(s.Name, errs)
+}
+
+func solarisTimeoutSeconds(d time.Duration, fallback int) int {
+	if d <= 0 {
+		return fallback
+	}
+
+	seconds := int(d.Seconds())
+	if seconds < 1 {
+		return 1
+	}
+
+	return seconds
 }
 
 var manifest = `<?xml version="1.0"?>
@@ -285,20 +367,24 @@ var manifest = `<?xml version="1.0"?>
 	<exec_method
 		type='method'
 		name='start'
-		exec='bash -c {{.Path}} &amp;'
-		timeout_seconds='10' />
+		exec='{{.MethodPath}} start'
+		timeout_seconds='{{.StartTimeoutSeconds}}'>
+		{{- if .UserName}}
+		<method_context>
+			<method_credential user='{{.UserName}}' />
+		</method_context>
+		{{- end}}
+	</exec_method>
 
 	<exec_method
 		type='method'
 		name='stop'
-		exec='pkill -TERM -f {{.Path}}'
-		timeout_seconds='60' />
+		exec=':kill'
+		timeout_seconds='{{.StopTimeoutSeconds}}' />
 
-	<!--
 	<property_group name='startd' type='framework'>
-                <propval name='duration' type='astring' value='transient' />
-        </property_group>
-	-->
+		<propval name='duration' type='astring' value='contract' />
+	</property_group>
 	
 	<stability value='Unstable' />
 
@@ -312,4 +398,31 @@ var manifest = `<?xml version="1.0"?>
 </service>
 
 </service_bundle>
+`
+
+const solarisMethodScript = `#!/sbin/sh
+. /lib/svc/share/smf_include.sh
+
+case "$1" in
+start)
+{{- range $k, $v := .EnvVars}}
+	export {{$k}}={{$v|shquote}}
+{{- end}}
+{{- if .WorkingDirectory}}
+	cd {{.WorkingDirectory|shquote}} || exit $SMF_EXIT_ERR_CONFIG
+{{- end}}
+{{- if .ChRoot}}
+	exec /usr/sbin/chroot {{.ChRoot|shquote}} /sbin/sh -c {{.Command|shquote}}
+{{- else}}
+	{{.Command}}
+{{- end}}
+	;;
+stop)
+	exit $SMF_EXIT_OK
+	;;
+*)
+	echo "Usage: $0 {start|stop}" >&2
+	exit $SMF_EXIT_ERR_CONFIG
+	;;
+esac
 `

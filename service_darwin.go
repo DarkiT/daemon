@@ -34,6 +34,15 @@ const (
 	launchdWaitInterval   = 2 * time.Second
 )
 
+var (
+	darwinGetPPID        = os.Getppid                                                                                       //nolint:gochecknoglobals
+	darwinCurrentUser    = user.Current                                                                                     //nolint:gochecknoglobals
+	darwinGetUID         = os.Getuid                                                                                        //nolint:gochecknoglobals
+	darwinRun            = run                                                                                              //nolint:gochecknoglobals
+	darwinRunWithOutput  = runWithOutput                                                                                    //nolint:gochecknoglobals
+	launchdRunningRegexp = regexp.MustCompile(`(?m)(?:\bstate = running\b|\bpid = ([1-9][0-9]*)\b|"PID" = ([1-9][0-9]*);)`) //nolint:gochecknoglobals
+)
+
 type darwinSystem struct{}
 
 func (darwinSystem) String() string {
@@ -75,7 +84,7 @@ func init() {
 
 func isInteractive() (bool, error) {
 	// TODO: The PPID of Launchd is 1. The PPid of a service process should match launchd's PID.
-	return os.Getppid() != 1, nil
+	return darwinGetPPID() != 1, nil
 }
 
 type darwinLaunchdService struct {
@@ -119,6 +128,89 @@ func (s *darwinLaunchdService) getServiceFilePath() (string, error) {
 		return homeDir + "/Library/LaunchAgents/" + s.Name + ".plist", nil
 	}
 	return "/Library/LaunchDaemons/" + s.Name + ".plist", nil
+}
+
+func (s *darwinLaunchdService) waitScriptPath() (string, error) {
+	confPath, err := s.getServiceFilePath()
+	if err != nil {
+		return "", err
+	}
+
+	return filepath.Join(filepath.Dir(confPath), s.Name+"-wait.sh"), nil
+}
+
+func (s *darwinLaunchdService) launchctlUID() (string, error) {
+	current, err := darwinCurrentUser()
+	if err == nil && strings.TrimSpace(current.Uid) != "" {
+		return strings.TrimSpace(current.Uid), nil
+	}
+
+	return strconv.Itoa(darwinGetUID()), nil
+}
+
+func (s *darwinLaunchdService) launchctlDomain() (string, error) {
+	if !s.userService {
+		return "system", nil
+	}
+
+	uid, err := s.launchctlUID()
+	if err != nil {
+		return "", err
+	}
+
+	guiDomain := "gui/" + uid
+	exitCode, _, err := darwinRunWithOutput("launchctl", "print", guiDomain)
+	if exitCode == 0 && err == nil {
+		return guiDomain, nil
+	}
+
+	return "user/" + uid, nil
+}
+
+func (s *darwinLaunchdService) serviceTarget() (string, error) {
+	domain, err := s.launchctlDomain()
+	if err != nil {
+		return "", err
+	}
+
+	return domain + "/" + s.Name, nil
+}
+
+func (s *darwinLaunchdService) serviceTargets() ([]string, error) {
+	if !s.userService {
+		return []string{"system/" + s.Name}, nil
+	}
+
+	uid, err := s.launchctlUID()
+	if err != nil {
+		return nil, err
+	}
+
+	return []string{
+		"gui/" + uid + "/" + s.Name,
+		"user/" + uid + "/" + s.Name,
+	}, nil
+}
+
+func (s *darwinLaunchdService) resolvedServiceTarget() (string, bool, error) {
+	targets, err := s.serviceTargets()
+	if err != nil {
+		return "", false, err
+	}
+
+	for _, target := range targets {
+		exitCode, _, err := darwinRunWithOutput("launchctl", "print", target)
+		if exitCode == 0 && err == nil {
+			return target, true, nil
+		}
+	}
+
+	target, err := s.serviceTarget()
+	if err != nil {
+		return "", false, err
+	}
+
+	return target, false, nil
 }
 
 func (s *darwinLaunchdService) logDir() (string, error) {
@@ -259,7 +351,7 @@ func (s *darwinLaunchdService) buildProgramArguments(path string) ([]string, err
 
 // createDependencyWaitScript 创建软等待脚本并返回路径。
 //
-// 优先写入服务目录，若不可写则回退到临时目录，仍保持继续启动能力。
+// 仅写入服务定义目录，保证 plist 指向稳定路径，避免 /tmp 清理后失效。
 func (s *darwinLaunchdService) createDependencyWaitScript(afterDeps, requireDeps, warnBefore, warnWant []string) (string, error) {
 	scriptContent := s.renderDependencyWaitScript(afterDeps, requireDeps, warnBefore, warnWant)
 
@@ -269,24 +361,10 @@ func (s *darwinLaunchdService) createDependencyWaitScript(afterDeps, requireDeps
 	}
 
 	if err := os.WriteFile(primaryPath, []byte(scriptContent), 0o755); err != nil {
-		fallback := filepath.Join(os.TempDir(), s.Name+"-wait.sh")
-		if errFallback := os.WriteFile(fallback, []byte(scriptContent), 0o755); errFallback != nil {
-			return "", fmt.Errorf("write launchd wait script failed: %w; fallback failed: %v", err, errFallback)
-		}
-		_ = ConsoleLogger.Warningf("launchd: failed to write wait script to %s, fallback to %s: %v", primaryPath, fallback, err)
-		return fallback, nil
+		return "", fmt.Errorf("write launchd wait script to %s failed: %w", primaryPath, err)
 	}
 
 	return primaryPath, nil
-}
-
-func (s *darwinLaunchdService) waitScriptPath() (string, error) {
-	confPath, err := s.getServiceFilePath()
-	if err != nil {
-		return "", err
-	}
-
-	return filepath.Join(filepath.Dir(confPath), s.Name+"-wait.sh"), nil
 }
 
 // renderDependencyWaitScript 生成 launchd 依赖软等待脚本内容（实验性）。
@@ -382,21 +460,30 @@ func (s *darwinLaunchdService) Uninstall() error {
 	if err != nil {
 		return err
 	}
-	return os.Remove(confPath)
+
+	if err := os.Remove(confPath); err != nil {
+		return err
+	}
+
+	waitScript, err := s.waitScriptPath()
+	if err != nil {
+		return err
+	}
+
+	if err := os.Remove(waitScript); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+
+	return nil
 }
 
 func (s *darwinLaunchdService) Status() (Status, error) {
-	exitCode, out, err := runWithOutput("launchctl", "list", s.Name)
-	if exitCode == 0 && err != nil {
-		if !strings.Contains(err.Error(), "failed with stderr") {
-			return StatusUnknown, err
+	exitCode, out, err := s.printServiceTarget()
+	if exitCode == 0 && err == nil {
+		if launchdRunningRegexp.MatchString(out) {
+			return StatusRunning, nil
 		}
-	}
-
-	re := regexp.MustCompile(`"PID" = ([0-9]+);`)
-	matches := re.FindStringSubmatch(out)
-	if len(matches) == 2 {
-		return StatusRunning, nil
+		return StatusStopped, nil
 	}
 
 	confPath, err := s.getServiceFilePath()
@@ -416,15 +503,35 @@ func (s *darwinLaunchdService) Start() error {
 	if err != nil {
 		return err
 	}
-	return run("launchctl", "load", confPath)
-}
 
-func (s *darwinLaunchdService) Stop() error {
-	confPath, err := s.getServiceFilePath()
+	domain, err := s.launchctlDomain()
 	if err != nil {
 		return err
 	}
-	return run("launchctl", "unload", confPath)
+
+	target, loaded, err := s.resolvedServiceTarget()
+	if err != nil {
+		return err
+	}
+
+	if !loaded {
+		if err := darwinRun("launchctl", "bootstrap", domain, confPath); err != nil {
+			exitCode, _, statusErr := s.printServiceTarget()
+			if !(exitCode == 0 && statusErr == nil) {
+				return err
+			}
+		}
+	}
+
+	return darwinRun("launchctl", "kickstart", target)
+}
+
+func (s *darwinLaunchdService) Stop() error {
+	target, _, err := s.resolvedServiceTarget()
+	if err != nil {
+		return err
+	}
+	return darwinRun("launchctl", "bootout", target)
 }
 
 func (s *darwinLaunchdService) Restart() error {
@@ -432,8 +539,16 @@ func (s *darwinLaunchdService) Restart() error {
 	if err != nil {
 		return err
 	}
-	time.Sleep(50 * time.Millisecond)
 	return s.Start()
+}
+
+func (s *darwinLaunchdService) printServiceTarget() (int, string, error) {
+	target, err := s.serviceTarget()
+	if err != nil {
+		return 0, "", err
+	}
+
+	return darwinRunWithOutput("launchctl", "print", target)
 }
 
 func (s *darwinLaunchdService) Run() error {

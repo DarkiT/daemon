@@ -9,6 +9,8 @@ package service
 
 import (
 	"bytes"
+	"errors"
+	"os/user"
 	"testing"
 	"text/template"
 	"time"
@@ -109,14 +111,13 @@ func TestDarwinLaunchdRender(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			svc, err := New(nil, tc.cfg)
-			if err != nil {
-				t.Fatal(err)
+			dsvc := &darwinLaunchdService{
+				Config:      tc.cfg,
+				userService: tc.cfg.Option.bool(optionUserService, optionUserServiceDefault),
 			}
-			dsvc := svc.(*darwinLaunchdService)
 
 			var buf bytes.Buffer
-			err = dsvc.render(&buf)
+			err := dsvc.render(&buf)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -124,6 +125,66 @@ func TestDarwinLaunchdRender(t *testing.T) {
 			diff := cmp.Diff(tc.plist, plist)
 			if diff != "" {
 				t.Error(diff)
+			}
+		})
+	}
+}
+
+func TestDarwinResolvedServiceTarget(t *testing.T) {
+	oldCurrentUser, oldGetUID, oldRunWithOutput := darwinCurrentUser, darwinGetUID, darwinRunWithOutput
+	t.Cleanup(func() {
+		darwinCurrentUser = oldCurrentUser
+		darwinGetUID = oldGetUID
+		darwinRunWithOutput = oldRunWithOutput
+	})
+
+	darwinCurrentUser = func() (*user.User, error) {
+		return &user.User{Uid: "501"}, nil
+	}
+	darwinGetUID = func() int { return 501 }
+	darwinRunWithOutput = func(command string, arguments ...string) (int, string, error) {
+		if len(arguments) == 2 && arguments[0] == "print" && arguments[1] == "gui/501/svc" {
+			return 1, "", errors.New("not loaded in gui domain")
+		}
+		if len(arguments) == 2 && arguments[0] == "print" && arguments[1] == "user/501/svc" {
+			return 0, "state = running", nil
+		}
+		return 1, "", errors.New("unexpected target")
+	}
+
+	svc := &darwinLaunchdService{
+		Config:      &Config{Name: "svc", Option: KeyValue{optionUserService: true}},
+		userService: true,
+	}
+
+	target, loaded, err := svc.resolvedServiceTarget()
+	if err != nil {
+		t.Fatalf("resolvedServiceTarget err: %v", err)
+	}
+	if !loaded {
+		t.Fatalf("expected loaded service target")
+	}
+	if target != "user/501/svc" {
+		t.Fatalf("unexpected target %q", target)
+	}
+}
+
+func TestDarwinLaunchdRunningRegexp(t *testing.T) {
+	cases := []struct {
+		name string
+		out  string
+		want bool
+	}{
+		{name: "state running", out: "state = running", want: true},
+		{name: "modern pid", out: "pid = 123", want: true},
+		{name: "legacy pid", out: "\"PID\" = 456;", want: true},
+		{name: "stopped", out: "state = waiting", want: false},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := launchdRunningRegexp.MatchString(tc.out); got != tc.want {
+				t.Fatalf("want %v, got %v for %q", tc.want, got, tc.out)
 			}
 		})
 	}

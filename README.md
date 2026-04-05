@@ -4,7 +4,7 @@
 
 ## 特性
 
-- **简化 API**：Runner 接口和 ServiceRunner 辅助类，消除 goroutine/channel 样板代码，代码量减少约 80%。框架自动将 Runner 接口实现适配为 ServiceRunner，无需手动包装。
+- **简化 API**：Runner 接口和 ServiceRunner 辅助类，消除 goroutine/channel 样板代码。使用 `NewFromRunner` 即可将 Runner 实现适配为 ServiceRunner，无需手动包装。
 - StructuredDeps 跨平台依赖管理（after/before/require/want 自动映射，各平台自动降级或告警）。
 - TimeoutConfig 启动 / 停止 / 重启超时统一配置，未设置时采用平台默认值。
 - 重启策略配置：systemd Restart/StartLimit，Windows OnFailure/Delay，保留历史 Restart 选项兼容旧版模板。
@@ -56,7 +56,7 @@ func main() {
         Description: "跨平台 demo 服务",
     }
 
-    svc, err := service.New(&myService{}, cfg)
+    svc, err := service.NewFromRunner(&myService{}, cfg)
     if err != nil {
         log.Fatal(err)
     }
