@@ -9,7 +9,12 @@ import (
 )
 
 func TestLinuxSystemInteractive(t *testing.T) {
-	ls := linuxSystemService{name: "test", detect: func() bool { return true }, interactive: func() bool { return false }, new: nil}
+	ls := linuxSystemService{
+		name:        "test",
+		detect:      func() bool { return true },
+		interactive: func() bool { return false },
+		new:         nil,
+	}
 	if ls.Interactive() {
 		t.Fatalf("expected Interactive false")
 	}

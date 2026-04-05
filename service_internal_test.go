@@ -87,12 +87,27 @@ type controlStub struct {
 	err   error
 }
 
-func (c *controlStub) Run() error                                { return nil }
-func (c *controlStub) Start() error                              { c.calls = append(c.calls, "start"); return c.err }
-func (c *controlStub) Stop() error                               { c.calls = append(c.calls, "stop"); return c.err }
-func (c *controlStub) Restart() error                            { c.calls = append(c.calls, "restart"); return c.err }
-func (c *controlStub) Install() error                            { c.calls = append(c.calls, "install"); return c.err }
-func (c *controlStub) Uninstall() error                          { c.calls = append(c.calls, "uninstall"); return c.err }
+func (c *controlStub) Run() error { return nil }
+func (c *controlStub) Start() error {
+	c.calls = append(c.calls, "start")
+	return c.err
+}
+func (c *controlStub) Stop() error {
+	c.calls = append(c.calls, "stop")
+	return c.err
+}
+func (c *controlStub) Restart() error {
+	c.calls = append(c.calls, "restart")
+	return c.err
+}
+func (c *controlStub) Install() error {
+	c.calls = append(c.calls, "install")
+	return c.err
+}
+func (c *controlStub) Uninstall() error {
+	c.calls = append(c.calls, "uninstall")
+	return c.err
+}
 func (c *controlStub) Logger(chan<- error) (Logger, error)       { return nil, nil }
 func (c *controlStub) SystemLogger(chan<- error) (Logger, error) { return nil, nil }
 func (c *controlStub) String() string                            { return "stub" }
@@ -101,7 +116,13 @@ func (c *controlStub) Status() (Status, error)                   { return Status
 
 func TestControl(t *testing.T) {
 	stub := &controlStub{}
-	actions := []string{ControlActionStart, ControlActionStop, ControlActionRestart, ControlActionInstall, ControlActionUninstall}
+	actions := []string{
+		ControlActionStart,
+		ControlActionStop,
+		ControlActionRestart,
+		ControlActionInstall,
+		ControlActionUninstall,
+	}
 	for _, act := range actions {
 		if err := Control(stub, act); err != nil {
 			t.Fatalf("control %s failed: %v", act, err)
@@ -117,5 +138,35 @@ func TestControl(t *testing.T) {
 	}
 	if err := Control(stub, "unknown"); err == nil {
 		t.Fatalf("expected error on unknown action")
+	}
+}
+
+func TestChooseSystemCopiesInputSlice(t *testing.T) {
+	savedSystem, savedRegistry := system, systemRegistry
+	t.Cleanup(func() {
+		system, systemRegistry = savedSystem, savedRegistry
+	})
+
+	systems := []System{fakeSystem{name: "original", detect: true}}
+	ChooseSystem(systems...)
+	systems[0] = fakeSystem{name: "mutated", detect: true}
+
+	if got := AvailableSystems()[0].String(); got != "original" {
+		t.Fatalf("expected copied registry, got %q", got)
+	}
+}
+
+func TestAvailableSystemsReturnsCopy(t *testing.T) {
+	savedSystem, savedRegistry := system, systemRegistry
+	t.Cleanup(func() {
+		system, systemRegistry = savedSystem, savedRegistry
+	})
+
+	ChooseSystem(fakeSystem{name: "one", detect: true})
+	got := AvailableSystems()
+	got[0] = fakeSystem{name: "changed", detect: true}
+
+	if AvailableSystems()[0].String() != "one" {
+		t.Fatalf("expected AvailableSystems to return a copy")
 	}
 }

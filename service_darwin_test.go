@@ -189,3 +189,43 @@ func TestDarwinLaunchdRunningRegexp(t *testing.T) {
 		})
 	}
 }
+
+func TestDarwinIsInteractiveUsesParentProcessName(t *testing.T) {
+	oldGetPPID, oldProcName := darwinGetPPID, darwinProcName
+	t.Cleanup(func() {
+		darwinGetPPID = oldGetPPID
+		darwinProcName = oldProcName
+	})
+
+	tests := []struct {
+		name     string
+		ppid     int
+		procName string
+		procErr  error
+		want     bool
+	}{
+		{name: "launchd parent", ppid: 321, procName: "/sbin/launchd", want: false},
+		{name: "shell parent", ppid: 321, procName: "/bin/zsh", want: true},
+		{name: "fallback to ppid one", ppid: 1, procErr: errors.New("ps failed"), want: false},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			darwinGetPPID = func() int { return tc.ppid }
+			darwinProcName = func(pid int) (string, error) {
+				if pid != tc.ppid {
+					t.Fatalf("unexpected pid: %d", pid)
+				}
+				return tc.procName, tc.procErr
+			}
+
+			got, err := isInteractive()
+			if err != nil {
+				t.Fatalf("isInteractive err: %v", err)
+			}
+			if got != tc.want {
+				t.Fatalf("want %v, got %v", tc.want, got)
+			}
+		})
+	}
+}

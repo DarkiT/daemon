@@ -86,7 +86,16 @@ func TestProgramRunHandlesStdFiles(t *testing.T) {
 	tmp := t.TempDir()
 	stdoutPath := filepath.Join(tmp, "out.log")
 	stderrPath := filepath.Join(tmp, "err.log")
-	p := &program{Config: &Config{Stdout: stdoutPath, Stderr: stderrPath, Exec: "/bin/echo", Args: []string{"hi"}}, exit: make(chan struct{}), service: stubService{}}
+	p := &program{
+		Config: &Config{
+			Stdout: stdoutPath,
+			Stderr: stderrPath,
+			Exec:   "/bin/echo",
+			Args:   []string{"hi"},
+		},
+		exit:    make(chan struct{}),
+		service: stubService{},
+	}
 	p.cmd = exec.Command(p.Exec, p.Args...)
 	p.run()
 	if _, err := os.Stat(stdoutPath); err != nil {

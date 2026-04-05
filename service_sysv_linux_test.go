@@ -37,7 +37,12 @@ func newSysvServiceForTest(t *testing.T, opts KeyValue) *sysv {
 
 func TestSysvUserServiceRejected(t *testing.T) {
 	opts := KeyValue{optionUserService: true}
-	if _, err := newSystemVService(&stubInterface{}, "linux-systemv", &Config{Name: "bad", Option: opts}); !errors.Is(err, errNoUserServiceSystemV) {
+	_, err := newSystemVService(
+		&stubInterface{},
+		"linux-systemv",
+		&Config{Name: "bad", Option: opts},
+	)
+	if !errors.Is(err, errNoUserServiceSystemV) {
 		t.Fatalf("expected user service rejection, got %v", err)
 	}
 }

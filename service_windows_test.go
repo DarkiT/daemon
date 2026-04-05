@@ -68,8 +68,12 @@ func TestWindowsStopTimeout(t *testing.T) {
 		wantSubstr string
 	}{
 		{
-			name:    "stop completes before deadline",
-			svc:     &fakeWinService{statuses: []svc.Status{{State: svc.StopPending}, {State: svc.StopPending}, {State: svc.Stopped}}},
+			name: "stop completes before deadline",
+			svc: &fakeWinService{statuses: []svc.Status{
+				{State: svc.StopPending},
+				{State: svc.StopPending},
+				{State: svc.Stopped},
+			}},
 			timeout: 150 * time.Millisecond,
 		},
 		{

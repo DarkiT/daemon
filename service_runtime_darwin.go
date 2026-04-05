@@ -6,10 +6,14 @@ package service
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/signal"
 	"os/user"
+	"path/filepath"
 	"regexp"
+	"strconv"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -33,6 +37,7 @@ var (
 	darwinGetUID         = os.Getuid     //nolint:gochecknoglobals
 	darwinRun            = run           //nolint:gochecknoglobals
 	darwinRunWithOutput  = runWithOutput //nolint:gochecknoglobals
+	darwinProcName       = darwinProcessName
 	launchdRunningRegexp = regexp.MustCompile(
 		`(?m)(?:\bstate = running\b|\bpid = ([1-9][0-9]*)\b|"PID" = ([1-9][0-9]*);)`,
 	) //nolint:gochecknoglobals
@@ -77,9 +82,40 @@ func init() {
 	}
 }
 
+func darwinProcessName(pid int) (string, error) {
+	if pid <= 0 {
+		return "", fmt.Errorf("invalid pid %d", pid)
+	}
+
+	exitCode, out, err := darwinRunWithOutput("ps", "-o", "comm=", "-p", strconv.Itoa(pid))
+	if err != nil {
+		return "", err
+	}
+	if exitCode != 0 {
+		return "", fmt.Errorf("ps exited with code %d", exitCode)
+	}
+
+	name := filepath.Base(strings.TrimSpace(out))
+	if name == "" {
+		return "", fmt.Errorf("empty process name for pid %d", pid)
+	}
+
+	return name, nil
+}
+
 func isInteractive() (bool, error) {
-	// TODO: The PPID of Launchd is 1. The PPid of a service process should match launchd's PID.
-	return darwinGetPPID() != 1, nil
+	ppid := darwinGetPPID()
+	if ppid <= 0 {
+		return true, nil
+	}
+
+	parentName, err := darwinProcName(ppid)
+	if err == nil {
+		return parentName != "launchd", nil
+	}
+
+	// 兜底保持历史行为：launchd daemon 的父进程通常是 1。
+	return ppid != 1, nil
 }
 
 type darwinLaunchdService struct {

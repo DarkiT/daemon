@@ -215,7 +215,9 @@ func TestSysvTemplateEnvAndUser(t *testing.T) {
 	if !strings.Contains(content, `export TOKEN="a b\$"`) {
 		t.Fatalf("export not quoted: %s", content)
 	}
-	if !strings.Contains(content, `start-stop-daemon --start --background --make-pidfile --pidfile "$pid_file" --chuid "$user_name"`) {
+	wantStartStopDaemon := `start-stop-daemon --start --background --make-pidfile ` +
+		`--pidfile "$pid_file" --chuid "$user_name"`
+	if !strings.Contains(content, wantStartStopDaemon) {
 		t.Fatalf("missing start-stop-daemon with chuid: %s", content)
 	}
 	if !strings.Contains(content, `su -p -s /bin/sh -c "$cmd >> \"$stdout_log\" 2>> \"$stderr_log\" & echo`) {
