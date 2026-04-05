@@ -10,6 +10,7 @@
 - 重启策略配置：systemd Restart/StartLimit，Windows OnFailure/Delay，保留历史 Restart 选项兼容旧版模板。
 - 生命周期钩子：systemd ExecStartPre/ExecStartPost/ExecStopPost，upstart pre-start/post-stop。
 - 日志配置样板：一行生成 logrotate、systemd journald、Windows EventLog 配置，详见 LOGGING.md。
+- 平台适配实现按职责分文件组织，安装、控制、模板与状态逻辑分层，便于维护与审查。
 - 支持安装/卸载/启动/停止/状态查询，保持 API 一致性，避免平台分支。
 
 ## 安装
