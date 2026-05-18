@@ -92,18 +92,22 @@ func (c *controlStub) Start() error {
 	c.calls = append(c.calls, "start")
 	return c.err
 }
+
 func (c *controlStub) Stop() error {
 	c.calls = append(c.calls, "stop")
 	return c.err
 }
+
 func (c *controlStub) Restart() error {
 	c.calls = append(c.calls, "restart")
 	return c.err
 }
+
 func (c *controlStub) Install() error {
 	c.calls = append(c.calls, "install")
 	return c.err
 }
+
 func (c *controlStub) Uninstall() error {
 	c.calls = append(c.calls, "uninstall")
 	return c.err
