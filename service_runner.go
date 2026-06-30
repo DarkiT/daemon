@@ -140,6 +140,8 @@ func (r *ServiceRunner) Stop(_ Service) error {
 		select {
 		case <-done:
 		case <-stopCtx.Done():
+			// 超时分支也需 reset，否则 r.ctx 残留导致后续 Start 静默不启动，服务无法重启。
+			r.resetIfCurrent(ctx)
 			return stopCtx.Err()
 		}
 
