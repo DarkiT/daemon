@@ -233,33 +233,31 @@ func (s *openrc) run(action string, args ...string) error {
 
 const openRCScript = `#!/sbin/openrc-run
 supervisor=supervise-daemon
-name="{{.DisplayName}}"
-description="{{.Description}}"
+name="{{.Name}}"
+description="{{if .Description}}{{.Description}}{{else}}{{.DisplayName}}{{end}}"
 command={{.Path|cmdEscape}}
-{{- if .Arguments }}
+{{if .Arguments}}
 command_args="{{range .Arguments}}{{.}} {{end}}"
-{{- end }}
-{{- if .UserName }}
+{{end}}
+{{if .UserName}}
 command_user="{{.UserName}}"
-{{- end }}
-name=$(basename $(readlink -f $command))
-supervise_daemon_args="--stdout {{.LogDirectory}}/${name}.log --stderr {{.LogDirectory}}/${name}.err"
+{{end}}
+supervise_daemon_args="--stdout {{.LogDirectory}}/{{.Name}}.log --stderr {{.LogDirectory}}/{{.Name}}.err"
 
-{{range $k, $v := .EnvVars -}}
+{{range $k, $v := .EnvVars}}
 export {{$k}}={{$v|shquote}}
-{{end -}}
+{{end}}
 
-{{- if or .StructuredDeps .Dependencies }}
+{{if or .StructuredDeps .Dependencies}}
 depend() {
-{{- if .StructuredDeps}}
-{{- $deps := .GroupDependenciesByType}}
-{{- if $deps.require}}need {{join $deps.require " "}}{{end}}
-{{- if or $deps.after $deps.want}}use {{join (concat $deps.after $deps.want) " "}}{{end}}
-{{- if $deps.before}}before {{join $deps.before " "}}{{end}}
-{{- else if .Dependencies }}
-{{- range $i, $dep := .Dependencies}}
-{{"\t"}}{{$dep}}{{end}}
-{{- end}}
+{{if .StructuredDeps}}
+{{$deps := .GroupDependenciesByType}}
+{{if $deps.require}}    need {{join $deps.require " "}}
+{{end}}{{if or $deps.after $deps.want}}    use {{join (concat $deps.after $deps.want) " "}}
+{{end}}{{if $deps.before}}    before {{join $deps.before " "}}
+{{end}}{{else}}
+{{range .Dependencies}}    {{.}}
+{{end}}{{end}}
 }
-{{- end}}
+{{end}}
 `

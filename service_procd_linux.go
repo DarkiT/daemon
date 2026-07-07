@@ -118,8 +118,16 @@ func (p *procd) Uninstall() error {
 
 func (p *procd) Status() (Status, error) {
 	_, out, err := runWithOutput(p.scriptPath, "status")
-	if err != nil && !(err.Error() == "exit status 3") {
-		return StatusUnknown, err
+	if err != nil {
+		exitErr, ok := err.(*exec.ExitError)
+		if !ok || exitErr.ExitCode() != 3 {
+			return StatusUnknown, err
+		}
+	}
+
+	out = strings.TrimSpace(out)
+	if out == "" {
+		return StatusUnknown, ErrNotInstalled
 	}
 
 	switch {

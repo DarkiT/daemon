@@ -83,6 +83,33 @@ exit 0
 	}
 }
 
+func TestProcdStatusAcceptsExitCodeThree(t *testing.T) {
+	tmp := t.TempDir()
+	sysvEtcDir = tmp
+	defer func() { sysvEtcDir = "/etc" }()
+	initDir := filepath.Join(tmp, sysvInitDirName)
+	_ = os.MkdirAll(initDir, 0o755)
+
+	writeExecutable(t, initDir, "procdsvc", `#!/bin/sh
+if [ "$1" = "status" ]; then
+  echo "inactive"
+  exit 3
+fi
+exit 0
+`)
+
+	cfg := &Config{Name: "procdsvc"}
+	svcIface, err := newProcdService(&stubInterface{}, "linux-procd", cfg)
+	if err != nil {
+		t.Fatalf("newProcdService err: %v", err)
+	}
+
+	st, err := svcIface.Status()
+	if err != nil || st != StatusStopped {
+		t.Fatalf("expected stopped with exit code 3, got %v err %v", st, err)
+	}
+}
+
 func TestProcdRun(t *testing.T) {
 	tmp := t.TempDir()
 	sysvEtcDir = tmp

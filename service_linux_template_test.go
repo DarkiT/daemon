@@ -286,6 +286,18 @@ func TestOpenRCTemplateEnvAndUser(t *testing.T) {
 		t.Fatalf("execute template: %v", err)
 	}
 	content := buf.String()
+	for _, forbidden := range []string{
+		"command=/usr/bin/daemoncommand_args",
+		"command_args=\"--flag \"command_user",
+		"name=$(basename",
+	} {
+		if strings.Contains(content, forbidden) {
+			t.Fatalf("openrc template has glued or legacy fragment %q: %s", forbidden, content)
+		}
+	}
+	if !strings.Contains(content, `name="svc"`) {
+		t.Fatalf("openrc should use stable service name, got: %s", content)
+	}
 	if !strings.Contains(content, `export K="v\$\""`) {
 		t.Fatalf("openrc export missing or unescaped: %s", content)
 	}
@@ -320,6 +332,20 @@ func TestOpenRCTemplateStructuredDeps(t *testing.T) {
 		t.Fatalf("execute template: %v", err)
 	}
 	content := buf.String()
+	for _, forbidden := range []string{
+		"depend() {need",
+		"depend() {use",
+		"depend() {before",
+		"need netuse",
+		"use db cachebefore",
+	} {
+		if strings.Contains(content, forbidden) {
+			t.Fatalf("openrc dependency directives must stay on separate lines; found %q in: %s", forbidden, content)
+		}
+	}
+	if !strings.Contains(content, "depend() {\n") {
+		t.Fatalf("depend function should open on its own line: %s", content)
+	}
 	if !strings.Contains(content, "need net") {
 		t.Fatalf("need line missing: %s", content)
 	}
@@ -354,6 +380,15 @@ func TestOpenRCTemplateLegacyDependencies(t *testing.T) {
 		t.Fatalf("execute template: %v", err)
 	}
 	content := buf.String()
+	for _, forbidden := range []string{
+		"depend() {need",
+		"depend() {use",
+		"need netuse",
+	} {
+		if strings.Contains(content, forbidden) {
+			t.Fatalf("legacy openrc dependencies must stay on separate lines; found %q in: %s", forbidden, content)
+		}
+	}
 	if !strings.Contains(content, "need net") || !strings.Contains(content, "use dns") {
 		t.Fatalf("legacy dependencies missing: %s", content)
 	}
@@ -427,6 +462,27 @@ func TestSystemdTemplateStructuredDeps(t *testing.T) {
 
 	content := buf.String()
 	for _, expect := range []string{
+		"ConditionFileIsExecutable=/usr/bin/app\n",
+		"After=network.target\n",
+		"Before=auditd.service\n",
+		"Requires=postgresql.service\n",
+		"Wants=redis.service\n",
+	} {
+		if !strings.Contains(content, expect) {
+			t.Fatalf("missing newline-delimited %q in systemd template: %s", expect, content)
+		}
+	}
+	for _, forbidden := range []string{
+		"ConditionFileIsExecutable=/usr/bin/appAfter=",
+		"After=network.targetBefore=",
+		"Before=auditd.serviceRequires=",
+		"Requires=postgresql.serviceWants=",
+	} {
+		if strings.Contains(content, forbidden) {
+			t.Fatalf("systemd dependency directives must stay on separate lines; found %q in: %s", forbidden, content)
+		}
+	}
+	for _, expect := range []string{
 		"After=network.target",
 		"Requires=postgresql.service",
 		"Wants=redis.service",
@@ -479,12 +535,12 @@ func TestSystemdTemplateHooksAndOnFailure(t *testing.T) {
 		HasOutputFileSupport:  true,
 		ReloadSignal:          "",
 		PIDFile:               "",
-		LimitNOFILE:           -1,
+		LimitNOFILE:           4096,
 		Restart:               "",
 		RestartSecOption:      "",
 		RestartSecDefault:     "120s",
 		SuccessExitStatus:     "",
-		LogOutput:             false,
+		LogOutput:             true,
 		LogDirectory:          "/var/log",
 		KillMode:              "",
 		KillSignal:            "",
@@ -514,9 +570,26 @@ func TestSystemdTemplateHooksAndOnFailure(t *testing.T) {
 		"OnFailure=alert@%n.service notify.service",
 		"ExecStartPre 钩子",
 		"ExecStopPost 钩子",
+		"StandardOutput=file:/var/log/svc.out",
+		"StandardError=file:/var/log/svc.err",
+		"LimitNOFILE=4096",
 	} {
 		if !strings.Contains(content, expect) {
 			t.Fatalf("missing %q in systemd template: %s", expect, content)
+		}
+	}
+	for _, forbidden := range []string{
+		"notify.service[Service]",
+		"StartLimitBurst=0",
+		"ExecStartPre=/opt/pre-b.sh --flagExecStart=",
+		"ExecStart=/opt/demo# ExecStartPost",
+		"ExecStartPost=/opt/post.shStandardOutput",
+		"StandardError=file:/var/log/svc.errLimitNOFILE",
+		"ExecStopPost=/opt/cleanup.shExecStopPost=",
+		"ExecStopPost=-/opt/post-stop.sh --skipEnvironment",
+	} {
+		if strings.Contains(content, forbidden) {
+			t.Fatalf("systemd template has glued directives; found %q in: %s", forbidden, content)
 		}
 	}
 

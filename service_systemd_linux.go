@@ -410,59 +410,58 @@ func optionStringSlice(opt KeyValue, name string) []string {
 const systemdScript = `[Unit]
 Description={{.Description}}
 ConditionFileIsExecutable={{.Path|cmdEscape}}
-{{- if .StructuredDeps}}
-{{- $deps := .GroupDependenciesByType}}
-{{- if $deps.after}}After={{join $deps.after " "}}{{end}}
-{{- if $deps.before}}Before={{join $deps.before " "}}{{end}}
-{{- if $deps.require}}Requires={{join $deps.require " "}}{{end}}
-{{- if $deps.want}}Wants={{join $deps.want " "}}{{end}}
-{{- else}}
+{{if .StructuredDeps}}
+{{$deps := .GroupDependenciesByType}}
+{{if $deps.after}}After={{join $deps.after " "}}
+{{end}}{{if $deps.before}}Before={{join $deps.before " "}}
+{{end}}{{if $deps.require}}Requires={{join $deps.require " "}}
+{{end}}{{if $deps.want}}Wants={{join $deps.want " "}}
+{{end}}{{else}}
 {{range $i, $dep := .Dependencies}}
-{{$dep}} {{end}}
-{{- end}}
+{{$dep}}
+{{end}}{{end}}
 {{if .OnFailureUnit}}
 # OnFailure 钩子：失败时激活的 unit 列表，可与 Windows OnFailure 语义区分
 OnFailure={{.OnFailureUnit}}
 {{end}}
 
 [Service]
-{{if gt .StartLimitIntervalSec 0}}StartLimitIntervalSec={{.StartLimitIntervalSec}}{{end}}
-{{if gt .StartLimitBurst 0}}StartLimitBurst={{.StartLimitBurst}}{{end}}
-{{- with .ExecStartPre}}
+{{if gt .StartLimitIntervalSec 0}}StartLimitIntervalSec={{.StartLimitIntervalSec}}
+{{end}}{{if gt .StartLimitBurst 0}}StartLimitBurst={{.StartLimitBurst}}
+{{end}}{{with .ExecStartPre}}
 # ExecStartPre 钩子：主进程启动前执行，支持多条 ExecStartPre= 命令
 {{range .}}ExecStartPre={{.}}
-{{end}}{{- end}}
+{{end}}{{end}}
 ExecStart={{.Path|cmdEscape}}{{range .Arguments}} {{.|cmd}}{{end}}
-{{- with .ExecStartPost}}
+{{with .ExecStartPost}}
 # ExecStartPost 钩子：主进程启动后执行，按 systemd ExecStartPost= 语法书写
 {{range .}}ExecStartPost={{.}}
-{{end}}{{- end}}
-{{if .ChRoot}}RootDirectory={{.ChRoot|cmd}}{{end}}
-{{if .WorkingDirectory}}WorkingDirectory={{.WorkingDirectory|cmdEscape}}{{end}}
-{{if .UserName}}User={{.UserName}}{{end}}
-{{if .ReloadSignal}}ExecReload=/bin/kill -{{.ReloadSignal}} "$MAINPID"{{end}}
-{{if .PIDFile}}PIDFile={{.PIDFile|cmd}}{{end}}
-{{if and .LogOutput .HasOutputFileSupport -}}
+{{end}}{{end}}
+{{if .ChRoot}}RootDirectory={{.ChRoot|cmd}}
+{{end}}{{if .WorkingDirectory}}WorkingDirectory={{.WorkingDirectory|cmdEscape}}
+{{end}}{{if .UserName}}User={{.UserName}}
+{{end}}{{if .ReloadSignal}}ExecReload=/bin/kill -{{.ReloadSignal}} "$MAINPID"
+{{end}}{{if .PIDFile}}PIDFile={{.PIDFile|cmd}}
+{{end}}{{if and .LogOutput .HasOutputFileSupport}}
 StandardOutput=file:{{.LogDirectory}}/{{.Name}}.out
 StandardError=file:{{.LogDirectory}}/{{.Name}}.err
-{{- end}}
-{{if gt .LimitNOFILE -1 }}LimitNOFILE={{.LimitNOFILE}}{{end}}
-{{if .Restart}}Restart={{.Restart}}{{end}}
-{{if .SuccessExitStatus}}SuccessExitStatus={{.SuccessExitStatus}}{{end}}
-{{if .RestartSecOption}}RestartSec={{.RestartSecOption}}{{else if gt .Config.Timeout.Restart 0}}RestartSec={{.Config.Timeout.Restart.Seconds}}{{else if .RestartSecDefault}}RestartSec={{.RestartSecDefault}}{{end}}
-{{if .EnvFile}}EnvironmentFile=-{{.EnvFile}}{{end}}
-{{if .KillMode }}KillMode={{.KillMode}}{{end}}
-{{if .KillSignal }}KillSignal={{.KillSignal}}{{end}}
-{{if .TimeoutStopSec }}TimeoutStopSec={{.TimeoutStopSec}}{{else if gt .Config.Timeout.Stop 0}}TimeoutStopSec={{.Config.Timeout.Stop.Seconds}}{{end}}
-{{if gt .Config.Timeout.Start 0}}TimeoutStartSec={{.Config.Timeout.Start.Seconds}}{{end}}
-{{- with .ExecStopPost}}
+{{end}}{{if gt .LimitNOFILE -1 }}LimitNOFILE={{.LimitNOFILE}}
+{{end}}{{if .Restart}}Restart={{.Restart}}
+{{end}}{{if .SuccessExitStatus}}SuccessExitStatus={{.SuccessExitStatus}}
+{{end}}{{if .RestartSecOption}}RestartSec={{.RestartSecOption}}{{else if gt .Config.Timeout.Restart 0}}RestartSec={{.Config.Timeout.Restart.Seconds}}{{else if .RestartSecDefault}}RestartSec={{.RestartSecDefault}}{{end}}
+{{if .EnvFile}}EnvironmentFile=-{{.EnvFile}}
+{{end}}{{if .KillMode }}KillMode={{.KillMode}}
+{{end}}{{if .KillSignal }}KillSignal={{.KillSignal}}
+{{end}}{{if .TimeoutStopSec }}TimeoutStopSec={{.TimeoutStopSec}}{{else if gt .Config.Timeout.Stop 0}}TimeoutStopSec={{.Config.Timeout.Stop.Seconds}}{{end}}
+{{if gt .Config.Timeout.Start 0}}TimeoutStartSec={{.Config.Timeout.Start.Seconds}}
+{{end}}{{with .ExecStopPost}}
 # ExecStopPost 钩子：服务停止后执行的清理命令，遵循 systemd ExecStopPost= 语法
 {{range .}}ExecStopPost={{.}}
-{{end}}{{- end}}
+{{end}}{{end}}
 
-{{range $k, $v := .EnvVars -}}
+{{range $k, $v := .EnvVars}}
 Environment={{$k}}={{$v}}
-{{end -}}
+{{end}}
 
 [Install]
 WantedBy=multi-user.target
