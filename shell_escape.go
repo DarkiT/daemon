@@ -5,7 +5,10 @@ import "strings"
 // shellEscape 转义环境变量值用于 shell 脚本（双引号包裹）。
 // 双引号上下文需要转义的字符：$ " \ `
 func shellEscape(val string) string {
-	val = strings.ReplaceAll(val, `\\`, `\\\\`)
+	// 必须先转义单个反斜杠再转义引号，否则后续插入的转义反斜杠会被二次转义。
+	// 修正前误把「两个连续反斜杠」当匹配目标(`\\`->`\\\\`)，导致单个反斜杠(如值以 \ 结尾)未被转义，
+	// 生成的 export KEY="...\" 闭引号被吞掉，脚本损坏乃至 root 下命令注入。
+	val = strings.ReplaceAll(val, `\`, `\\`)
 	val = strings.ReplaceAll(val, "\"", "\\\"")
 	val = strings.ReplaceAll(val, "$", "\\$")
 	val = strings.ReplaceAll(val, "`", "\\`")

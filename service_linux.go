@@ -240,6 +240,22 @@ func getTemplateFunctions() map[string]interface{} {
 		"shcmd": func(path string, args []string) string {
 			return shellCommand(path, args)
 		},
+		// systemdEnv 安全渲染 systemd 的 Environment= 赋值。
+		// 为什么需要它：systemd Environment= 是单行指令，若值中含换行(CR/LF)，
+		// 换行之后的内容会被 systemd 当作 [Service] 段里新的指令解析
+		// (例如注入 ExecStartPost=/bin/evil，开机以 root 执行)——这是一条指令注入路径。
+		// 处理方式：先剥离 key/value 中的 CR/LF(换行无法用单行 Environment= 表达，
+		// 保留即为注入面)，再对反斜杠与双引号做转义，最后用双引号包裹整条
+		// "KEY=VALUE" 赋值。systemd 对双引号内的 \" 和 \\ 会正确反转义，
+		// 因此该形式既安全又能被 systemd 正常解析。
+		"systemdEnv": func(k, v string) string {
+			stripNewlines := strings.NewReplacer("\n", "", "\r", "")
+			k = stripNewlines.Replace(k)
+			v = stripNewlines.Replace(v)
+			v = strings.ReplaceAll(v, `\`, `\\`)
+			v = strings.ReplaceAll(v, `"`, `\"`)
+			return `"` + k + "=" + v + `"`
+		},
 	}
 
 	fns["join"] = func(items []string, sep string) string {

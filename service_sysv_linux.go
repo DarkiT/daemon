@@ -279,9 +279,13 @@ case "$1" in
 					echo "$child_pid" > "$pid_file"
 {{end}}
                 else
-                    echo "Warning: start-stop-daemon not found; running as root" >&2
-                    $cmd >> "$stdout_log" 2>> "$stderr_log" &
-                    echo $! > "$pid_file"
+                    # 安全修复：配置了 UserName 即表示该服务必须降权运行。
+                    # 走到此分支说明既没有 start-stop-daemon，也没有可用的 su/sudo 降权手段
+                    # （AllowSudoFallback=false 时根本不生成 su 分支）。此时绝不能以 root 静默
+                    # 拉起进程——那等于把一个显式要求降权的服务提权到 root（提权漏洞）。
+                    # 因此必须硬失败：打印错误并以非零码退出，拒绝降级为 root 启动。
+                    echo "Error: refusing to start '$name' as root: cannot drop privileges to '$user_name'{{if .AllowSudoFallback}} (start-stop-daemon and su both unavailable){{else}} (start-stop-daemon unavailable and sudo fallback disabled){{end}}" >&2
+                    exit 1
                 fi
             else
                 $cmd >> "$stdout_log" 2>> "$stderr_log" &

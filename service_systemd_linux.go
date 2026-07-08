@@ -460,7 +460,7 @@ StandardError=file:{{.LogDirectory}}/{{.Name}}.err
 {{end}}{{end}}
 
 {{range $k, $v := .EnvVars}}
-Environment={{$k}}={{$v}}
+Environment={{systemdEnv $k $v}}
 {{end}}
 
 [Install]
