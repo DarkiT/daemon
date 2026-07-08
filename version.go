@@ -43,9 +43,12 @@ func versionCompare(v1, v2 []int) (int, error) {
 // parseVersion will parse any integer type version separated by periods.
 // This does not fully support semver style versions.
 func parseVersion(v string) []int {
-	version := make([]int, 3)
+	// 按实际分段数分配切片，避免固定长度 3 时遇到 4 段及以上版本号（如 "1.2.3.4"）
+	// 写 version[3] 越界 panic。分段数即为返回切片长度，3 段场景行为保持不变。
+	parts := strings.Split(v, ".")
+	version := make([]int, len(parts))
 
-	for idx, vStr := range strings.Split(v, ".") {
+	for idx, vStr := range parts {
 		vS, err := strconv.Atoi(vStr)
 		if err != nil {
 			return nil

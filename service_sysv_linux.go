@@ -132,17 +132,25 @@ func (s *sysv) Install() error {
 	if err = sysvChmod(confPath, 0o755); err != nil {
 		return err
 	}
+
+	// 历史缺陷：symlink 失败被 continue 吞掉后仍 return nil，造成"虚假成功"——
+	// 主脚本装了但 runlevel 软链缺失，服务开机不会自启却毫无报错。
+	// 修复：聚合所有软链错误（已存在的软链视为幂等，忽略），有失败则返回错误。
+	var linkErrs []error
 	for _, i := range [...]string{"2", "3", "4", "5"} {
 		target := filepath.Join(sysvEtcDir, fmt.Sprintf(sysvRcDirFmt, i), sysvStartPrefix+s.Name)
-		if err = sysvSymlink(confPath, target); err != nil {
-			continue
+		if err = sysvSymlink(confPath, target); err != nil && !errors.Is(err, os.ErrExist) {
+			linkErrs = append(linkErrs, fmt.Errorf("create start symlink %s: %w", target, err))
 		}
 	}
 	for _, i := range [...]string{"0", "1", "6"} {
 		target := filepath.Join(sysvEtcDir, fmt.Sprintf(sysvRcDirFmt, i), sysvStopPrefix+s.Name)
-		if err = sysvSymlink(confPath, target); err != nil {
-			continue
+		if err = sysvSymlink(confPath, target); err != nil && !errors.Is(err, os.ErrExist) {
+			linkErrs = append(linkErrs, fmt.Errorf("create stop symlink %s: %w", target, err))
 		}
+	}
+	if len(linkErrs) > 0 {
+		return fmt.Errorf("install %s: rc symlink errors: %w", s.Name, errors.Join(linkErrs...))
 	}
 
 	return nil
@@ -155,6 +163,20 @@ func (s *sysv) Uninstall() error {
 	}
 	if err := os.Remove(cp); err != nil {
 		return err
+	}
+	// 清理 Install 时在各 runlevel 目录创建的启停软链接，避免残留悬空链接
+	// （主脚本删除后这些链接会指向不存在的目标）。链接不存在时按幂等忽略。
+	for _, i := range [...]string{"2", "3", "4", "5"} {
+		target := filepath.Join(sysvEtcDir, fmt.Sprintf(sysvRcDirFmt, i), sysvStartPrefix+s.Name)
+		if err := os.Remove(target); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	for _, i := range [...]string{"0", "1", "6"} {
+		target := filepath.Join(sysvEtcDir, fmt.Sprintf(sysvRcDirFmt, i), sysvStopPrefix+s.Name)
+		if err := os.Remove(target); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
 	}
 	return nil
 }
@@ -187,18 +209,22 @@ func (s *sysv) Run() error {
 
 func (s *sysv) Status() (Status, error) {
 	_, out, err := runWithOutput("service", s.Name, "status")
-	if err != nil {
-		return StatusUnknown, err
-	}
 
+	// 生成的 init 脚本在 stopped 分支会执行 `echo "Stopped"; exit 1`，
+	// runWithOutput 因非零退出返回 err。若因 err != nil 直接 return，
+	// 对 "Stopped" 前缀的判定就永远走不到，装好但未启动会被误报为 Unknown。
+	// 因此先按脚本输出判定状态，输出无法识别时再回落到 err / ErrNotInstalled。
 	switch {
 	case strings.HasPrefix(out, "Running"):
 		return StatusRunning, nil
 	case strings.HasPrefix(out, "Stopped"):
 		return StatusStopped, nil
-	default:
-		return StatusUnknown, ErrNotInstalled
 	}
+
+	if err != nil {
+		return StatusUnknown, err
+	}
+	return StatusUnknown, ErrNotInstalled
 }
 
 func (s *sysv) Start() error {

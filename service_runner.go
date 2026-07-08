@@ -140,8 +140,16 @@ func (r *ServiceRunner) Stop(_ Service) error {
 		select {
 		case <-done:
 		case <-stopCtx.Done():
-			// 超时分支也需 reset，否则 r.ctx 残留导致后续 Start 静默不启动，服务无法重启。
-			r.resetIfCurrent(ctx)
+			// 超时：旧 RunFunc goroutine 尚未退出。若此刻同步 reset，后续 Start 会看到
+			// r.ctx==nil 而用新 ctx 再起一个 goroutine，与仍存活的旧 goroutine 并发运行
+			// 并造成泄漏。改为异步等待旧 goroutine 真正退出（done 关闭）后再 reset：
+			// 在其退出前 r.ctx 保持非空，Start 变为幂等 no-op，杜绝并发双跑；退出后
+			// 自动 reset 以允许重启。resetIfCurrent 仅在 r.ctx 仍等于旧 ctx 时才生效，
+			// 若期间已被替换则安全跳过。
+			go func() {
+				<-done
+				r.resetIfCurrent(ctx)
+			}()
 			return stopCtx.Err()
 		}
 
@@ -172,12 +180,27 @@ func (r *ServiceRunner) Stop(_ Service) error {
 	return nil
 }
 
+// runWithRecovery 在独立 goroutine 中执行 RunFunc，捕获 panic 并将错误送入 errCh。
+//
+// 设计说明（P2 #9 已评估）：RunFunc 在此 goroutine 中运行，而平台层 Run()
+// （如 systemd.Run / sysv.Run）通过各自独立的 SIGTERM context 阻塞等待信号，
+// 两者不共享取消信号。因此当 RunFunc 提前退出（正常返回或报错/panic）而外部
+// 尚未触发 Stop 时，平台层 Run() 仍会继续阻塞、进程不退出——从 systemd 视角
+// 服务仍为 active，形成"空壳守护进程"。
+//
+// 此处刻意不主动向进程发送信号触发退出：平台层 Run() 仅依赖
+// Interface{Start,Stop} 抽象，若在 runner 内耦合"信号自杀"逻辑，会波及所有
+// 平台以及 StartFunc/StopFunc、多服务同进程等场景，回归面过大。采取的策略是：
+// 将错误送入 errCh（供 Stop 返回），并在"提前退出"时记录日志便于运维感知；
+// 是否让进程随之退出交由调用方在 RunFunc 内自行决定（例如收尾后主动触发退出）。
 func (r *ServiceRunner) runWithRecovery(
 	ctx context.Context, runFunc func(context.Context) error, errCh chan error, done chan struct{},
 ) {
 	defer close(done)
 	defer func() {
 		if rec := recover(); rec != nil {
+			// panic 恒为异常退出：记录后送入 errCh 供 Stop 读取。
+			_ = ConsoleLogger.Errorf("RunFunc panicked before Stop: %v", rec)
 			select {
 			case errCh <- fmt.Errorf("panic in RunFunc: %v", rec):
 			default:
@@ -185,7 +208,20 @@ func (r *ServiceRunner) runWithRecovery(
 		}
 	}()
 
-	if err := runFunc(ctx); err != nil {
+	err := runFunc(ctx)
+
+	// ctx 尚未取消即退出，说明 RunFunc 在 Stop 之前提前结束，属异常/需关注场景，
+	// 记录日志以便排查（平台层此时仍会阻塞等待 SIGTERM，进程不会自动退出）。
+	if ctx.Err() == nil {
+		if err != nil {
+			_ = ConsoleLogger.Errorf("RunFunc exited early with error before Stop: %v", err)
+		} else {
+			_ = ConsoleLogger.Warning(
+				"RunFunc returned before Stop was requested; daemon process may remain alive until signalled")
+		}
+	}
+
+	if err != nil {
 		select {
 		case errCh <- err:
 		default:

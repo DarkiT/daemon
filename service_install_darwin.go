@@ -114,7 +114,17 @@ func (s *darwinLaunchdService) Install() error {
 	}
 	defer f.Close()
 
-	return s.render(f)
+	// render 失败会在 confPath 留下空或半截 plist，下次 Install 的 os.Stat 会命中
+	// "already exists" 从而无法自愈。此处失败时主动清理已创建的半成品文件再返回错误。
+	if err := s.render(f); err != nil {
+		f.Close()
+		if removeErr := os.Remove(confPath); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
+			return fmt.Errorf("render plist failed: %v; cleanup half-written plist failed: %v", err, removeErr)
+		}
+		return err
+	}
+
+	return nil
 }
 
 func (s *darwinLaunchdService) render(wr io.Writer) error {

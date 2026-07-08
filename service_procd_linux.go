@@ -5,6 +5,7 @@
 package service
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -112,6 +113,14 @@ func (p *procd) Uninstall() error {
 	}
 	if err := os.Remove(cp); err != nil {
 		return err
+	}
+	// 清理 Install 时创建的 rc.d 启停软链接（S50/K02），避免残留悬空链接。
+	// 链接不存在时按幂等忽略。
+	for _, link := range []string{"S50" + p.Name, "K02" + p.Name} {
+		target := filepath.Join(sysvEtcDir, procdRcDir, link)
+		if err := os.Remove(target); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
 	}
 	return nil
 }

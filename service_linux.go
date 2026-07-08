@@ -109,9 +109,18 @@ func binaryName(pid int) (string, error) {
 	}
 
 	// First, parse out the image name
+	// /proc/<pid>/stat 的进程名被包在括号内。畸形内容（缺 '(' 或 ')'）会使
+	// IndexRune 返回 -1，若不校验就会出现 low>high 的切片越界 panic。此处显式校验。
 	data := string(dataBytes)
-	binStart := strings.IndexRune(data, '(') + 1
+	open := strings.IndexRune(data, '(')
+	if open < 0 {
+		return "", fmt.Errorf("malformed stat for pid %d: missing '('", pid)
+	}
+	binStart := open + 1
 	binEnd := strings.IndexRune(data[binStart:], ')')
+	if binEnd < 0 {
+		return "", fmt.Errorf("malformed stat for pid %d: missing ')'", pid)
+	}
 	return data[binStart : binStart+binEnd], nil
 }
 

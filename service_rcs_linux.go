@@ -189,18 +189,22 @@ func (s *rcs) Run() error {
 
 func (s *rcs) Status() (Status, error) {
 	_, out, err := runWithOutput(filepath.Join(rcsEtcDir, rcsInitDir, s.Name), "status")
-	if err != nil {
-		return StatusUnknown, err
-	}
 
+	// 生成的 init 脚本在 stopped 分支执行 `echo "Stopped"; exit 1`，
+	// runWithOutput 因非零退出返回 err。若因 err != nil 直接 return，
+	// "Stopped" 前缀判定永远走不到，装好未启动会被误报为 Unknown。
+	// 因此先按脚本输出判定状态，输出无法识别时再回落到 err / ErrNotInstalled。
 	switch {
 	case strings.HasPrefix(out, "Running"):
 		return StatusRunning, nil
 	case strings.HasPrefix(out, "Stopped"):
 		return StatusStopped, nil
-	default:
-		return StatusUnknown, ErrNotInstalled
 	}
+
+	if err != nil {
+		return StatusUnknown, err
+	}
+	return StatusUnknown, ErrNotInstalled
 }
 
 func (s *rcs) Start() error {

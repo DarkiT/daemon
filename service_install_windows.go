@@ -172,6 +172,10 @@ func (ws *windowsService) Install() error {
 	if onFailure := ws.Option.string(OnFailure, ""); onFailure != "" {
 		delay, err := ws.parseFailureDelay()
 		if err != nil {
+			// 解析失败延迟出错时，回滚已创建的服务，避免残留孤儿服务导致重试撞 already exists。
+			if deleteErr := s.Delete(); deleteErr != nil {
+				return fmt.Errorf("failed parsing OnFailureDelay: %v; rollback delete failed: %v", err, deleteErr)
+			}
 			return err
 		}
 
@@ -193,6 +197,10 @@ func (ws *windowsService) Install() error {
 				Delay: delay,
 			},
 		}, uint32(ws.Option.int(OnFailureResetPeriod, 10))); err != nil {
+			// 设置恢复动作失败时同样回滚已创建的服务，与函数其它失败分支保持一致。
+			if deleteErr := s.Delete(); deleteErr != nil {
+				return fmt.Errorf("failed setting recovery actions: %v; rollback delete failed: %v", err, deleteErr)
+			}
 			return err
 		}
 	}

@@ -248,12 +248,27 @@ func (s *systemd) Install() error {
 		return err
 	}
 
-	err = s.runAction("enable")
-	if err != nil {
+	// enable 失败时回滚已写入的 unit 文件，避免残留半安装 unit——
+	// 否则下次 Install 的 os.Stat 会命中 "already exists" 而无法自愈。
+	if err := s.runAction("enable"); err != nil {
+		f.Close()
+		if rmErr := os.Remove(confPath); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
+			return fmt.Errorf("enable failed: %v; rollback remove unit failed: %v", err, rmErr)
+		}
 		return err
 	}
 
-	return s.run("daemon-reload")
+	// daemon-reload 失败同样回滚：enable 已生效，先 disable 撤销再删除 unit 文件。
+	if err := s.run("daemon-reload"); err != nil {
+		_ = s.runAction("disable")
+		f.Close()
+		if rmErr := os.Remove(confPath); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
+			return fmt.Errorf("daemon-reload failed: %v; rollback remove unit failed: %v", err, rmErr)
+		}
+		return err
+	}
+
+	return nil
 }
 
 func (s *systemd) Uninstall() error {
