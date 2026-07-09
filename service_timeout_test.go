@@ -38,6 +38,7 @@ func renderSystemdUnit(t *testing.T, cfg *Config) string {
 		ExecStartPost         []string
 		ExecStopPost          []string
 		OnFailureUnit         string
+		WantedBy              string
 	}{
 		Config:                cfg,
 		Path:                  "/usr/bin/app",
@@ -61,6 +62,7 @@ func renderSystemdUnit(t *testing.T, cfg *Config) string {
 		ExecStartPost:         optionStringSlice(cfg.Option, optionExecStartPost),
 		ExecStopPost:          optionStringSlice(cfg.Option, optionExecStopPost),
 		OnFailureUnit:         strings.Join(optionStringSlice(cfg.Option, optionOnFailureUnit), " "),
+		WantedBy:              "multi-user.target",
 	}
 
 	var buf bytes.Buffer
@@ -70,6 +72,31 @@ func renderSystemdUnit(t *testing.T, cfg *Config) string {
 	}
 
 	return buf.String()
+}
+
+// TestSystemdStartLimitInUnitSection 校验启动限流指令位于 [Unit] 段（[Service] 之前）。
+// systemd v230+ 中 StartLimitIntervalSec/StartLimitBurst 属于 [Unit]，写在 [Service]
+// 会被忽略、限流失效。
+func TestSystemdStartLimitInUnitSection(t *testing.T) {
+	cfg := &Config{Name: "svc", Description: "demo", Option: KeyValue{
+		OptionStartLimitBurst:       3,
+		OptionStartLimitIntervalSec: 60,
+	}}
+	content := renderSystemdUnit(t, cfg)
+
+	unitIdx := strings.Index(content, "[Unit]")
+	svcIdx := strings.Index(content, "[Service]")
+	limIdx := strings.Index(content, "StartLimitIntervalSec=")
+	burstIdx := strings.Index(content, "StartLimitBurst=")
+	if unitIdx < 0 || svcIdx < 0 || limIdx < 0 || burstIdx < 0 {
+		t.Fatalf("missing section or directive: unit=%d svc=%d lim=%d burst=%d", unitIdx, svcIdx, limIdx, burstIdx)
+	}
+	if !(unitIdx < limIdx && limIdx < svcIdx) {
+		t.Fatalf("StartLimitIntervalSec must be in [Unit] (before [Service]): unit=%d lim=%d svc=%d", unitIdx, limIdx, svcIdx)
+	}
+	if !(unitIdx < burstIdx && burstIdx < svcIdx) {
+		t.Fatalf("StartLimitBurst must be in [Unit] (before [Service]): unit=%d burst=%d svc=%d", unitIdx, burstIdx, svcIdx)
+	}
 }
 
 func assertContains(t *testing.T, content string, expects []string) {

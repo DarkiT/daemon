@@ -195,6 +195,13 @@ func (s *systemd) Install() error {
 		return err
 	}
 
+	// 用户级 systemd 服务的 [Install] 目标是 default.target；系统级才是 multi-user.target。
+	// 用户服务若写 multi-user.target，登录会话不会将其纳入自启。
+	wantedBy := "multi-user.target"
+	if s.isUserService() {
+		wantedBy = "default.target"
+	}
+
 	to := &struct {
 		*Config
 		Path                  string
@@ -218,6 +225,7 @@ func (s *systemd) Install() error {
 		ExecStartPost         []string
 		ExecStopPost          []string
 		OnFailureUnit         string
+		WantedBy              string
 	}{
 		Config:                s.Config,
 		Path:                  path,
@@ -241,6 +249,7 @@ func (s *systemd) Install() error {
 		ExecStartPost:         optionStringSlice(s.Option, optionExecStartPost),
 		ExecStopPost:          optionStringSlice(s.Option, optionExecStopPost),
 		OnFailureUnit:         strings.Join(optionStringSlice(s.Option, optionOnFailureUnit), " "),
+		WantedBy:              wantedBy,
 	}
 
 	err = s.template().Execute(f, to)
@@ -438,12 +447,14 @@ ConditionFileIsExecutable={{.Path|cmdEscape}}
 {{if .OnFailureUnit}}
 # OnFailure 钩子：失败时激活的 unit 列表，可与 Windows OnFailure 语义区分
 OnFailure={{.OnFailureUnit}}
+{{end}}{{if gt .StartLimitIntervalSec 0}}
+# StartLimit* 指令属于 Unit 段（systemd v230+）；写在 Service 段会被忽略
+StartLimitIntervalSec={{.StartLimitIntervalSec}}
+{{end}}{{if gt .StartLimitBurst 0}}StartLimitBurst={{.StartLimitBurst}}
 {{end}}
 
 [Service]
-{{if gt .StartLimitIntervalSec 0}}StartLimitIntervalSec={{.StartLimitIntervalSec}}
-{{end}}{{if gt .StartLimitBurst 0}}StartLimitBurst={{.StartLimitBurst}}
-{{end}}{{with .ExecStartPre}}
+{{with .ExecStartPre}}
 # ExecStartPre 钩子：主进程启动前执行，支持多条 ExecStartPre= 命令
 {{range .}}ExecStartPre={{.}}
 {{end}}{{end}}
@@ -479,5 +490,5 @@ Environment={{systemdEnv $k $v}}
 {{end}}
 
 [Install]
-WantedBy=multi-user.target
+WantedBy={{.WantedBy}}
 `

@@ -418,6 +418,7 @@ func TestSystemdTemplateStructuredDeps(t *testing.T) {
 		ExecStartPost         []string
 		ExecStopPost          []string
 		OnFailureUnit         string
+		WantedBy              string
 	}{
 		Config: &Config{
 			Name:        "svc",
@@ -526,6 +527,7 @@ func TestSystemdTemplateHooksAndOnFailure(t *testing.T) {
 		ExecStartPost         []string
 		ExecStopPost          []string
 		OnFailureUnit         string
+		WantedBy              string
 	}{
 		Config: &Config{
 			Name:        "svc",

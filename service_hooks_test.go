@@ -37,6 +37,7 @@ func renderSystemdLifecycle(t *testing.T, cfg *Config) string {
 		ExecStartPost         []string
 		ExecStopPost          []string
 		OnFailureUnit         string
+		WantedBy              string
 	}{
 		Config:                cfg,
 		Path:                  "/opt/bin/app",
