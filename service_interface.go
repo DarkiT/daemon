@@ -60,6 +60,29 @@ const (
 	ControlActionUninstall = "uninstall"
 )
 
+// ValidControlActions 返回 Control 支持的动作列表，按惯用顺序排列。
+// 便于 CLI 构造帮助文本或校验用户输入的子命令。
+func ValidControlActions() []string {
+	return []string{
+		ControlActionInstall,
+		ControlActionUninstall,
+		ControlActionStart,
+		ControlActionStop,
+		ControlActionRestart,
+	}
+}
+
+// IsValidControlAction 判断 action 是否为 Control 支持的动作。
+func IsValidControlAction(action string) bool {
+	switch action {
+	case ControlActionStart, ControlActionStop, ControlActionRestart,
+		ControlActionInstall, ControlActionUninstall:
+		return true
+	default:
+		return false
+	}
+}
+
 // Control 根据动作字符串对服务发起控制操作。
 func Control(s Service, action string) error {
 	var err error
