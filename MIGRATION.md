@@ -1,8 +1,12 @@
-# 迁移指南：v1.x → v2.x
+# 迁移指南：v1.2.x → v1.3.0
 
-本指南列出从 v1.x 升级到 v2.x 时的破坏性变更、迁移步骤、常见场景示例与故障排查，确保平滑升级。
+本指南列出从 **v1.2.x**（含 v1.2.4 标签）升级到 **v1.3.0** 时的行为变化、迁移步骤与故障排查。
 
-## 1. 从 v1.x 迁移到 v2.x
+模块路径仍是 `github.com/darkit/daemon`，没有 `/v2` 后缀，也不存在已发布的 `v2.x` 标签。此前文档把未打标签的改动写成了 v2.x，以本文件为准。
+
+`New` / `Control` / 结构体字面量仍然可用。v1.3.0 增加推荐入口与若干默认行为收紧。
+
+## 1. 从 v1.2.x 升级到 v1.3.0
 
 - 依赖声明改进：`Config.StructuredDeps` 成为首选，存在时会覆盖旧的 `Dependencies`。含 `"After="` 等整行 systemd 语法的旧写法在启用 `StructuredDeps` 时会被忽略并打印警告，需要手动迁移。
 - 依赖语义差异：`StructuredDeps` 将依赖拆分为 `Name`+`Type(after/before/require/want)`，跨平台映射到 systemd/OpenRC/Windows，避免平台特定语法泄漏。
@@ -15,7 +19,7 @@
 
 ### Dependencies → StructuredDeps 迁移示例
 
-**旧版（v1.x）**
+**旧版（v1.2.x）**
 
 ```go
 cfg := &service.Config{
@@ -27,7 +31,7 @@ cfg := &service.Config{
 }
 ```
 
-**新版（v2.x）**
+**新版（v1.3.0）**
 
 ```go
 cfg := &service.Config{
@@ -65,10 +69,10 @@ cfg := &service.Config{
 - 简单依赖迁移
 
 ```go
-// v1.x
+// v1.2.x
 Dependencies: []string{"After=network-online.target", "syslog.target"}
 
-// v2.x
+// v1.3.0
 StructuredDeps: []service.Dependency{
     {Name: "network-online.target", Type: service.DependencyAfter},
     {Name: "syslog.target", Type: service.DependencyRequire},
@@ -104,4 +108,3 @@ Option: service.KeyValue{
 - 钩子未执行：systemd 场景下确保钩子命令可执行；Windows 需使用 `OptionOnFailure` 系列而非 `OptionOnFailureUnit`。
 
 > 风险提示：迁移后，结构化依赖是跨平台映射的单一来源，误填类型可能导致启动顺序变化；Windows 停止超时严格化可能暴露此前被忽略的清理问题，建议先在测试环境调大 `Timeout.Stop` 并观察日志。
-
