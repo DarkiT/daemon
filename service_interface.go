@@ -85,6 +85,10 @@ func IsValidControlAction(action string) bool {
 
 // Control 根据动作字符串对服务发起控制操作。
 func Control(s Service, action string) error {
+	if isNilValue(s) {
+		return ErrNilService
+	}
+
 	var err error
 	switch action {
 	case ControlActionStart:
@@ -98,7 +102,7 @@ func Control(s Service, action string) error {
 	case ControlActionUninstall:
 		err = s.Uninstall()
 	default:
-		err = fmt.Errorf("Unknown action %s", action)
+		err = fmt.Errorf("%w: %s", ErrUnknownControlAction, action)
 	}
 	if err != nil {
 		return fmt.Errorf("Failed to %s %v: %w", action, s, err)

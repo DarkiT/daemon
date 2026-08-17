@@ -75,4 +75,43 @@ const (
 	OptionPreStartScript = optionPreStartScript
 	// OptionPostStopScript upstart：服务停止后执行的脚本，对应 post-stop script。
 	OptionPostStopScript = optionPostStopScript
+
+	// OptionUserService 用户级服务（systemd user unit / launchd LaunchAgents）。
+	OptionUserService = optionUserService
+	// OptionKeepAlive launchd：进程退出后是否拉起，对应 KeepAlive。
+	OptionKeepAlive = optionKeepAlive
+	// OptionRunAtLoad launchd：加载时立即启动，对应 RunAtLoad。
+	OptionRunAtLoad = optionRunAtLoad
+	// OptionSessionCreate launchd：是否创建安全会话，对应 SessionCreate。
+	OptionSessionCreate = optionSessionCreate
+	// OptionLogOutput 将 stdout/stderr 重定向到日志文件。
+	OptionLogOutput = optionLogOutput
+	// OptionLogDirectory 日志目录，配合 OptionLogOutput 使用。
+	OptionLogDirectory = optionLogDirectory
+	// OptionPIDFile 写入 PID 文件的路径。
+	OptionPIDFile = optionPIDFile
+	// OptionLimitNOFILE systemd：进程文件描述符上限，对应 LimitNOFILE=。
+	OptionLimitNOFILE = optionLimitNOFILE
+	// OptionKillMode systemd：停止时的杀进程模式，对应 KillMode=。
+	OptionKillMode = optionKillMode
+	// OptionKillSignal systemd：停止信号，对应 KillSignal=。
+	OptionKillSignal = optionKillSignal
+	// OptionReloadSignal systemd：Reload 信号，对应 ReloadSignal=。
+	OptionReloadSignal = optionReloadSignal
+	// OptionSuccessExitStatus systemd：视为成功的退出码，对应 SuccessExitStatus=。
+	OptionSuccessExitStatus = optionSuccessExitStatus
+	// OptionTimeoutStopSec systemd：停止超时秒数，对应 TimeoutStopSec=。
+	OptionTimeoutStopSec = optionTimeoutStopSec
+	// OptionExitTimeOut launchd：退出等待秒数，对应 ExitTimeOut。
+	OptionExitTimeOut = optionExitTimeOut
+	// OptionPrefix 日志/应用前缀。
+	OptionPrefix = optionPrefix
+	// OptionRunWait 自定义阻塞等待函数，类型必须为 func()。
+	OptionRunWait = optionRunWait
+	// OptionInteractive Windows：允许服务与桌面交互。
+	OptionInteractive = "Interactive"
+	// OptionPassword Windows：ServiceStartName 对应账户的密码。
+	OptionPassword = "Password"
+	// OptionDelayedAutoStart Windows：延迟自动启动。
+	OptionDelayedAutoStart = "DelayedAutoStart"
 )

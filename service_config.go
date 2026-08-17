@@ -20,6 +20,38 @@ const (
 	StatusStopped
 )
 
+// String 返回稳定的英文状态名，便于 CLI 与日志输出。
+func (s Status) String() string {
+	switch s {
+	case StatusRunning:
+		return "running"
+	case StatusStopped:
+		return "stopped"
+	default:
+		return "unknown"
+	}
+}
+
+// After 构造软顺序依赖：在 name 之后启动。
+func After(name string) Dependency {
+	return Dependency{Name: name, Type: DependencyAfter}
+}
+
+// Before 构造软顺序依赖：应在 name 之前启动。
+func Before(name string) Dependency {
+	return Dependency{Name: name, Type: DependencyBefore}
+}
+
+// Require 构造硬依赖：name 不可用时启动失败。
+func Require(name string) Dependency {
+	return Dependency{Name: name, Type: DependencyRequire}
+}
+
+// Want 构造推荐依赖：name 缺失时继续启动。
+func Want(name string) Dependency {
+	return Dependency{Name: name, Type: DependencyWant}
+}
+
 // DependencyType 描述依赖关系在不同平台上的语义映射。
 type DependencyType string
 
@@ -80,6 +112,51 @@ type Config struct {
 
 	// AllowSudoFallback 允许在缺少降权能力时回退到 su。
 	AllowSudoFallback bool
+}
+
+// Validate 校验跨平台服务配置。
+// 检查名称、超时与 StructuredDeps；合法的空 Type 会被规范为 after。
+func (c *Config) Validate() error {
+	if c == nil {
+		return ErrNilConfig
+	}
+	if err := validateServiceName(c.Name); err != nil {
+		return err
+	}
+	if err := validateTimeout(c.Timeout); err != nil {
+		return err
+	}
+	return c.validateStructuredDeps()
+}
+
+func validateServiceName(name string) error {
+	if name == "" {
+		return ErrNameFieldRequired
+	}
+	if strings.TrimSpace(name) != name {
+		return fmt.Errorf("%w: leading or trailing whitespace", ErrInvalidName)
+	}
+	if strings.ContainsAny(name, "/\\\x00\t\n\r ") {
+		return fmt.Errorf("%w: must not contain spaces or path separators", ErrInvalidName)
+	}
+	if len(name) > 256 {
+		return fmt.Errorf("%w: exceeds 256 characters", ErrInvalidName)
+	}
+	return nil
+}
+
+func validateTimeout(t TimeoutConfig) error {
+	if t.Start < 0 || t.Stop < 0 || t.Restart < 0 {
+		return ErrInvalidTimeout
+	}
+	return nil
+}
+
+func (c *Config) ensureOption() KeyValue {
+	if c.Option == nil {
+		c.Option = make(KeyValue)
+	}
+	return c.Option
 }
 
 // validateStructuredDeps 校验 StructuredDeps 配置。

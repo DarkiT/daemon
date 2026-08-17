@@ -128,7 +128,7 @@ func (ws *windowsService) Install() error {
 
 	dependencies := ws.convertStructuredDeps()
 
-	var startType int32
+	startType := int32(mgr.StartAutomatic)
 	switch ws.Option.string(StartType, ServiceStartAutomatic) {
 	case ServiceStartAutomatic:
 		startType = mgr.StartAutomatic
@@ -136,10 +136,12 @@ func (ws *windowsService) Install() error {
 		startType = mgr.StartManual
 	case ServiceStartDisabled:
 		startType = mgr.StartDisabled
+	default:
+		startType = mgr.StartAutomatic
 	}
 
 	serviceType := windows.SERVICE_WIN32_OWN_PROCESS
-	if ws.Option.bool("Interactive", false) {
+	if ws.Option.bool(OptionInteractive, false) {
 		serviceType |= windows.SERVICE_INTERACTIVE_PROCESS
 	}
 
@@ -152,9 +154,9 @@ func (ws *windowsService) Install() error {
 		Description:      ws.Description,
 		StartType:        uint32(startType),
 		ServiceStartName: ws.UserName,
-		Password:         ws.Option.string("Password", ""),
+		Password:         ws.Option.string(OptionPassword, ""),
 		Dependencies:     dependencies,
-		DelayedAutoStart: ws.Option.bool("DelayedAutoStart", false),
+		DelayedAutoStart: ws.Option.bool(OptionDelayedAutoStart, false),
 		ServiceType:      uint32(serviceType),
 	}, ws.Arguments...)
 	if err != nil {
