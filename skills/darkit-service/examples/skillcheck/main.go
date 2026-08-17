@@ -32,10 +32,10 @@ func main() {
 		Timeout:           service.TimeoutConfig{Start: 30 * time.Second, Stop: 20 * time.Second, Restart: 5 * time.Second},
 		AllowSudoFallback: true,
 		StructuredDeps: []service.Dependency{
-			{Name: "network.target", Type: service.DependencyAfter},
-			{Name: "postgresql.service", Type: service.DependencyRequire},
-			{Name: "audit.service", Type: service.DependencyBefore},
-			{Name: "redis.service", Type: service.DependencyWant},
+			service.After("network.target"),
+			service.Require("postgresql.service"),
+			service.Before("audit.service"),
+			service.Want("redis.service"),
 		},
 		Option: service.KeyValue{
 			service.OptionRestart:               "on-failure",
@@ -48,14 +48,14 @@ func main() {
 			service.OptionOnFailureUnit:         "alert@%n.service",
 			service.OptionPreStartScript:        "",
 			service.OptionPostStopScript:        "",
-			"UserService":                       false,
-			"KeepAlive":                         true,
-			"RunAtLoad":                         true,
-			"KillMode":                          "mixed",
-			"LimitNOFILE":                       65536,
-			"LogOutput":                         true,
-			"LogDirectory":                      "/var/log/app",
-			"PIDFile":                           "/run/app.pid",
+			service.OptionUserService:           false,
+			service.OptionKeepAlive:             true,
+			service.OptionRunAtLoad:             true,
+			service.OptionKillMode:              "mixed",
+			service.OptionLimitNOFILE:           65536,
+			service.OptionLogOutput:             true,
+			service.OptionLogDirectory:          "/var/log/app",
+			service.OptionPIDFile:               "/run/app.pid",
 		},
 	}
 
@@ -64,17 +64,16 @@ func main() {
 		log.Fatal(err)
 	}
 
-	// 控制
-	if len(os.Args) > 1 {
-		action := os.Args[1]
-		if !service.IsValidControlAction(action) {
-			log.Fatalf("usage: %v", service.ValidControlActions())
-		}
-		if err := service.Control(s, action); err != nil {
-			log.Fatal(err)
-		}
-		return
+	// 控制：无参则 Run，有参则 Control
+	if len(os.Args) > 1 && !service.IsValidControlAction(os.Args[1]) {
+		log.Fatalf("usage: %v", service.ValidControlActions())
 	}
+	_, _ = service.NewConfig(service.WithName("myservice"), service.WithAfter("network.target"))
+	_, _ = service.NewService(&program{}, cfg)
+	_ = service.OptionUserService
+	_ = service.ErrUnknownControlAction
+	_ = service.ErrInvalidName
+	_ = service.StatusRunning.String()
 
 	// 状态
 	if st, err := s.Status(); err == nil {

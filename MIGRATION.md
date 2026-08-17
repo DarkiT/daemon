@@ -7,6 +7,8 @@
 - 依赖声明改进：`Config.StructuredDeps` 成为首选，存在时会覆盖旧的 `Dependencies`。含 `"After="` 等整行 systemd 语法的旧写法在启用 `StructuredDeps` 时会被忽略并打印警告，需要手动迁移。
 - 依赖语义差异：`StructuredDeps` 将依赖拆分为 `Name`+`Type(after/before/require/want)`，跨平台映射到 systemd/OpenRC/Windows，避免平台特定语法泄漏。
 - Windows 停止超时：`Stop` 超时统一由 `Config.Timeout.Stop` 控制，默认 20s；超时将立即报错（`service stop timeout after ...`），不再静默等待注册表的 `WaitToKillServiceTimeout`。若旧版本依赖更长的关闭时间，需要显式设置。
+- 服务名校验：`Config.Name` 不能含空格、`/`、`\` 或控制字符；负的 `Timeout` 会在 `New` / `NewConfig` 时报错。展示名请用 `DisplayName`。
+- 推荐入口：新代码可用 `service.Run(fn, WithName(...))` 或 `NewService` + `Execute`，旧的 `New` / `Control` / 结构体字面量仍然有效。
 
 ### Dependencies → StructuredDeps 迁移示例
 

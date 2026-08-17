@@ -27,7 +27,25 @@ macOS 的 **launchd**、Windows 的 **服务控制管理器(SCM)**，以及 Free
 
 ## 快速上手
 
-实现 `Interface`（Start/Stop 都必须**非阻塞**返回），构造 `Config`，`New` 后在 main 里 `Run`：
+优先用 `Run` + 函数式选项。`os.Args[1]` 为控制动作时执行 install/start/stop，否则以前台/服务身份运行：
+
+```go
+func main() {
+    err := service.Run(func(ctx context.Context) error {
+        <-ctx.Done()
+        return nil
+    },
+        service.WithName("myservice"),
+        service.WithDisplayName("My Service"),
+        service.WithAfter("network.target"),
+        service.WithRequire("postgresql"),
+        service.WithRestart("on-failure"),
+    )
+    if err != nil { log.Fatal(err) }
+}
+```
+
+需要拆开构造时用 `NewConfig` / `NewService` / `Execute`。传统 `Interface`（Start/Stop 都必须**非阻塞**返回）仍然可用：
 
 ```go
 type program struct{}
@@ -37,28 +55,15 @@ func (p *program) Start(s service.Service) error {
     return nil
 }
 func (p *program) Stop(s service.Service) error {
-    // 通知后台停止并返回；不要在这里长时间阻塞
     return nil
 }
 func (p *program) run() { /* 主循环 */ }
 
 func main() {
-    cfg := &service.Config{
-        Name:        "myservice",       // 服务标识（无空格）
-        DisplayName: "My Service",
-        Description: "示例服务",
-    }
+    cfg := &service.Config{Name: "myservice", DisplayName: "My Service"}
     s, err := service.New(&program{}, cfg)
     if err != nil { log.Fatal(err) }
-
-    // 有子命令则执行控制动作，否则以服务身份运行
-    if len(os.Args) > 1 {
-        if err := service.Control(s, os.Args[1]); err != nil {
-            log.Fatal(err)
-        }
-        return
-    }
-    if err := s.Run(); err != nil { // 阻塞运行；收到停止信号后返回
+    if err := service.Execute(s, os.Args[1:]...); err != nil {
         log.Fatal(err)
     }
 }
@@ -67,10 +72,11 @@ func main() {
 ## CLI 控制
 
 ```go
-service.Control(s, "install")   // install / uninstall / start / stop / restart
-_ = service.ValidControlActions() // []string，用于帮助文本/校验
+service.Execute(s, os.Args[1:]...) // 无参 → Run；否则 Control
+service.Control(s, "install")      // install / uninstall / start / stop / restart
+_ = service.ValidControlActions()
 _ = service.IsValidControlAction(os.Args[1])
-status, _ := s.Status()          // StatusRunning / StatusStopped / StatusUnknown
+status, _ := s.Status() // status.String() → running|stopped|unknown
 ```
 
 `Control` 覆盖五个动作；`Status()` 单独查询。安装需要相应权限（Linux/macOS 通常要 root）。
@@ -118,8 +124,8 @@ cfg.Option = service.KeyValue{
     service.OptionRestart:               "on-failure",
     service.OptionStartLimitIntervalSec: 60,
     service.OptionStartLimitBurst:       3,
-    "UserService":                       false, // 字符串键：系统级/用户级
-    "KeepAlive":                         true,  // launchd
+    service.OptionUserService:           false,
+    service.OptionKeepAlive:             true,
 }
 ```
 

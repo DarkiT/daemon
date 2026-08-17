@@ -34,6 +34,10 @@ type Service interface {
 }
 
 func New(i Interface, c *Config) (Service, error)
+func NewService(impl any, c *Config) (Service, error) // Interface | Runner | func(ctx) error
+func NewConfig(opts ...ConfigOption) (*Config, error)
+func Run(fn func(context.Context) error, opts ...ConfigOption) error
+func Execute(s Service, args ...string) error
 ```
 
 ## Config
@@ -94,11 +98,10 @@ type Dependency struct { Name string; Type DependencyType }
 `OptionExecStartPre`、`OptionExecStartPost`、`OptionExecStopPost`、`OptionOnFailureUnit`、
 `OptionOnFailure`、`OptionOnFailureDelay`、`OptionPreStartScript`、`OptionPostStopScript`。
 
-**字符串键（无导出常量）**：
-- systemd：`"KillMode"`、`"KillSignal"`、`"LimitNOFILE"`、`"ReloadSignal"`、`"SuccessExitStatus"`、
-  `"TimeoutStopSec"`、`"UserService"`(bool)。
-- launchd：`"KeepAlive"`、`"RunAtLoad"`、`"SessionCreate"`、`"ExitTimeOut"`。
-- 通用：`"LogOutput"`、`"LogDirectory"`、`"PIDFile"`。
+**其余导出常量**：`OptionUserService`、`OptionKeepAlive`、`OptionRunAtLoad`、`OptionSessionCreate`、
+`OptionLogOutput`、`OptionLogDirectory`、`OptionPIDFile`、`OptionLimitNOFILE`、`OptionKillMode`、
+`OptionKillSignal`、`OptionReloadSignal`、`OptionSuccessExitStatus`、`OptionTimeoutStopSec`、
+`OptionExitTimeOut`、`OptionRunWait`、`OptionInteractive`、`OptionPassword`、`OptionDelayedAutoStart`。
 
 值类型按语义：布尔用 `true/false`，秒数/数量用整数，其余用字符串或 `[]string`（多条 ExecStartPre 等）。
 

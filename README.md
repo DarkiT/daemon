@@ -4,8 +4,9 @@
 
 ## 特性
 
-- **简化 API**：Runner 接口和 ServiceRunner 辅助类，消除 goroutine/channel 样板代码。使用 `NewFromRunner` 即可将 Runner 实现适配为 ServiceRunner，无需手动包装。
-- StructuredDeps 跨平台依赖管理（after/before/require/want 自动映射，各平台自动降级或告警）。
+- **一行入口**：`service.Run(fn, WithName(...), WithAfter(...))` 创建、校验并按命令行执行 `install/start/stop`；也可用 `NewConfig` / `NewService` / `Execute` 拆开调用。
+- **简化 API**：Runner 接口和 ServiceRunner 辅助类，消除 goroutine/channel 样板代码。使用 `NewFromRunner` 或 `NewService` 即可将 Runner 实现适配为服务，无需手动包装。
+- StructuredDeps 跨平台依赖管理（after/before/require/want 自动映射，各平台自动降级或告警）。`After` / `Require` 构造函数与 `WithAfter` / `WithRequire` 选项可避免手写类型字段。
 - TimeoutConfig 启动 / 停止 / 重启超时统一配置，未设置时采用平台默认值。
 - 重启策略配置：systemd Restart/StartLimit，Windows OnFailure/Delay，保留历史 Restart 选项兼容旧版模板。
 - 生命周期钩子：systemd ExecStartPre/ExecStartPost/ExecStopPost，upstart pre-start/post-stop。
@@ -17,11 +18,58 @@
 ## 安装
 
 - Go 模块（需要 Go 1.23+）：`go get github.com/darkit/daemon@latest`
-- 运行内置示例：`go run ./example/simple`
+- 运行内置示例：`go run ./example/simple` 或新入口 `go run ./example/run`
+- 发行版安装实测：`./linux_test/e2e/run.sh`（SysV / OpenRC / systemd）
 
 ## 快速开始
 
-### 方式一：使用 Runner 接口（推荐）
+### 方式一：`Run` + 函数式选项（推荐）
+
+适合新项目。`os.Args[1]` 为 `install/uninstall/start/stop/restart` 时执行控制动作，否则以前台/服务身份运行。`RunFunc` 返回后进程会退出，不再空等信号。
+
+```go
+package main
+
+import (
+    "context"
+    "log"
+
+    "github.com/darkit/daemon"
+)
+
+func main() {
+    err := service.Run(func(ctx context.Context) error {
+        <-ctx.Done()
+        return nil
+    },
+        service.WithName("demo"),
+        service.WithDisplayName("Demo Service"),
+        service.WithDescription("跨平台 demo 服务"),
+        service.WithAfter("network.target"),
+        service.WithRequire("postgresql"),
+        service.WithRestart("on-failure"),
+    )
+    if err != nil {
+        log.Fatal(err)
+    }
+}
+```
+
+需要拆开构造时：
+
+```go
+cfg, err := service.NewConfig(
+    service.WithName("demo"),
+    service.WithAfter("network.target"),
+)
+svc, err := service.NewService(func(ctx context.Context) error {
+    <-ctx.Done()
+    return nil
+}, cfg)
+err = service.Execute(svc, os.Args[1:]...)
+```
+
+### 方式二：使用 Runner 接口
 
 实现 `Runner` 接口的类型会被框架自动包装成 `ServiceRunner`，无需手动创建。这是最简洁的方式，适合大多数场景。
 
@@ -69,7 +117,7 @@ func main() {
 }
 ```
 
-### 方式二：使用 ServiceRunner 辅助类
+### 方式三：使用 ServiceRunner 辅助类
 
 直接使用 `NewServiceRunner` 创建函数式服务，无需定义类型。适合快速开发和原型验证。
 
@@ -115,7 +163,7 @@ func main() {
 }
 ```
 
-### 方式三：传统方式（向后兼容）
+### 方式四：传统方式（向后兼容）
 
 传统的 `Interface` 方式，需要手动管理 goroutine 和退出信号。保留用于遗留代码或需要精细控制启动/停止逻辑的场景。
 
@@ -173,16 +221,16 @@ func main() {
 
 以下表格对比三种实现方式的特点：
 
-| 对比维度           | Runner 接口            | ServiceRunner 函数式 | Interface 传统方式       |
-| ------------------ | ---------------------- | -------------------- | ------------------------ |
-| **代码量**         | ~10 行                 | ~5 行                | ~30 行                   |
-| **学习曲线**       | 低（仅需理解 context） | 极低（闭包即可）     | 中（需手动管理生命周期） |
-| **goroutine 管理** | 自动                   | 自动                 | 手动                     |
-| **context 传播**   | 自动                   | 自动                 | 手动                     |
-| **panic 恢复**     | 自动                   | 自动                 | 手动                     |
-| **超时控制**       | 支持                   | 支持（可配置）       | 手动实现                 |
-| **适用场景**       | 大多数新项目           | 快速原型、简单服务   | 遗留代码、复杂启动逻辑   |
-| **向后兼容**       | ✅                     | ✅                   | ✅                       |
+| 对比维度           | Run + 选项     | Runner 接口            | ServiceRunner 函数式 | Interface 传统方式       |
+| ------------------ | -------------- | ---------------------- | -------------------- | ------------------------ |
+| **代码量**         | ~8 行          | ~10 行                 | ~5 行                | ~30 行                   |
+| **学习曲线**       | 极低           | 低（仅需理解 context） | 极低（闭包即可）     | 中（需手动管理生命周期） |
+| **goroutine 管理** | 自动           | 自动                   | 自动                 | 手动                     |
+| **context 传播**   | 自动           | 自动                   | 自动                 | 手动                     |
+| **panic 恢复**     | 自动           | 自动                   | 自动                 | 手动                     |
+| **超时控制**       | 支持           | 支持                   | 支持（可配置）       | 手动实现                 |
+| **适用场景**       | 新项目首选     | 大多数新项目           | 快速原型、简单服务   | 遗留代码、复杂启动逻辑   |
+| **向后兼容**       | ✅             | ✅                     | ✅                   | ✅                       |
 
 ### 典型迁移示例
 
@@ -246,7 +294,7 @@ runner := service.NewServiceRunner(func(ctx context.Context) error {
 
 ### 选择指南
 
-- **新项目**：优先使用 Runner 接口，简洁且标准
+- **新项目**：优先使用 `service.Run` + `With*` 选项，或 Runner 接口
 - **快速开发**：使用 ServiceRunner，无需定义类型
 - **自定义启动**：使用 ServiceRunner.StartFunc/StopFunc
 - **超时需求**：配置 ServiceRunner.StartTimeout/StopTimeout

@@ -2,6 +2,25 @@
 
 本文件遵循 Keep a Changelog 规范，版本号遵循语义化版本。
 
+## [Unreleased]
+
+### Added
+
+- [跨平台] 函数式配置：`NewConfig` / `WithName` / `WithAfter` / `WithRequire` 等选项，以及 `After` / `Require` / `Before` / `Want` 依赖构造函数。
+- [跨平台] 统一入口：`Run`、`Execute`、`NewService`（接受 Interface、Runner 或 `func(ctx) error`）。
+- [跨平台] `Config.Validate` 校验服务名（禁止空格与路径分隔符）与负超时；`Status.String` 输出稳定状态名。
+- [跨平台] 补齐 Option 导出常量（`OptionUserService`、`OptionKeepAlive`、`OptionPIDFile` 等），避免手写字符串键。
+
+### Changed
+
+- [跨平台] 平台 `Run()` 抽到 `runService`：`ServiceRunner` 的 `RunFunc` 返回后进程随即 Stop 退出，不再空等 SIGTERM。
+- [跨平台] `KeyValue` 的 int/string 读取接受整数、JSON `float64` 与 `time.Duration`，避免 `RestartSec: 3` 被静默忽略。
+- [Windows] 非法 `StartType` 回落到 Automatic，不再写入 `SERVICE_BOOT_START`。
+
+### Fixed
+
+- [跨平台] `Control` 对 nil Service 与未知动作返回可 `errors.Is` 的哨兵错误。
+
 ## [2.0.0] - 2025-12-09
 
 ### Added

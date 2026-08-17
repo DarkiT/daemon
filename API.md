@@ -2,6 +2,29 @@
 
 以下内容基于 `github.com/darkit/daemon` 当前代码编写，注释采用 GoDoc 风格，便于直接粘贴到源码或内部 Wiki。示例涵盖常见平台差异与最佳实践。
 
+## 0. 简洁入口
+
+```go
+// Run 用 run 函数与选项创建服务，再按 os.Args[1:] 执行控制或前台运行。
+func Run(fn func(context.Context) error, opts ...ConfigOption) error
+
+// NewConfig 使用函数式选项创建并校验 Config。
+func NewConfig(opts ...ConfigOption) (*Config, error)
+
+// NewService 接受 Interface、Runner 或 func(context.Context) error。
+func NewService(impl any, c *Config) (Service, error)
+
+// Execute 无参时 Run，否则 Control(args[0])。
+func Execute(s Service, args ...string) error
+
+func After(name string) Dependency
+func Before(name string) Dependency
+func Require(name string) Dependency
+func Want(name string) Dependency
+```
+
+`Config.Name` 不能为空、不能含空格或 `/` `\`；`Timeout` 不能为负。`Status.String()` 返回 `running` / `stopped` / `unknown`。
+
 ## 1. StructuredDeps API
 
 ```go
@@ -54,8 +77,8 @@ type Dependency struct {
 cfg := &service.Config{
     Name: "orders",
     StructuredDeps: []service.Dependency{
-        {Name: "network.target", Type: service.DependencyAfter},
-        {Name: "postgresql", Type: service.DependencyRequire},
+        service.After("network.target"),
+        service.Require("postgresql"),
     },
 }
 
