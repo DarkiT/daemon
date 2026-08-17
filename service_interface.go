@@ -58,6 +58,8 @@ const (
 	ControlActionRestart   = "restart"
 	ControlActionInstall   = "install"
 	ControlActionUninstall = "uninstall"
+	ControlActionStatus    = "status"
+	ControlActionReinstall = "reinstall"
 )
 
 // ValidControlActions 返回 Control 支持的动作列表，按惯用顺序排列。
@@ -66,17 +68,20 @@ func ValidControlActions() []string {
 	return []string{
 		ControlActionInstall,
 		ControlActionUninstall,
+		ControlActionReinstall,
 		ControlActionStart,
 		ControlActionStop,
 		ControlActionRestart,
+		ControlActionStatus,
 	}
 }
 
-// IsValidControlAction 判断 action 是否为 Control 支持的动作。
+// IsValidControlAction 判断 action 是否为 Control / Execute 支持的动作。
 func IsValidControlAction(action string) bool {
 	switch action {
 	case ControlActionStart, ControlActionStop, ControlActionRestart,
-		ControlActionInstall, ControlActionUninstall:
+		ControlActionInstall, ControlActionUninstall,
+		ControlActionReinstall, ControlActionStatus:
 		return true
 	default:
 		return false
@@ -101,6 +106,10 @@ func Control(s Service, action string) error {
 		err = s.Install()
 	case ControlActionUninstall:
 		err = s.Uninstall()
+	case ControlActionReinstall:
+		err = Reinstall(s)
+	case ControlActionStatus:
+		return writeStatus(s)
 	default:
 		err = fmt.Errorf("%w: %s", ErrUnknownControlAction, action)
 	}

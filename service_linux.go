@@ -257,6 +257,11 @@ func getTemplateFunctions() map[string]interface{} {
 		// 保留即为注入面)，再对反斜杠与双引号做转义，最后用双引号包裹整条
 		// "KEY=VALUE" 赋值。systemd 对双引号内的 \" 和 \\ 会正确反转义，
 		// 因此该形式既安全又能被 systemd 正常解析。
+		// oneline 去掉 CR/LF，避免描述/用户名字段把后续指令挤到下一行解析。
+		"oneline": templateOneline,
+		// kv 渲染 "Key=Value\n"；值为空则不输出。
+		// 用函数自带换行，避免 {{end}}{{if}} 把两条 unit 指令粘在同一行。
+		"kv": templateKV,
 		"systemdEnv": func(k, v string) string {
 			stripNewlines := strings.NewReplacer("\n", "", "\r", "")
 			k = stripNewlines.Replace(k)
@@ -279,4 +284,18 @@ func getTemplateFunctions() map[string]interface{} {
 	}
 
 	return fns
+}
+
+func templateOneline(s string) string {
+	return strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ").Replace(s)
+}
+
+// templateKV 输出 "Key=Value\n"；空值不输出，保证相邻可选指令不会粘成一行。
+func templateKV(key, value string) string {
+	key = templateOneline(strings.TrimSpace(key))
+	value = templateOneline(strings.TrimSpace(value))
+	if key == "" || value == "" {
+		return ""
+	}
+	return key + "=" + value + "\n"
 }

@@ -220,9 +220,17 @@ func (ws *windowsService) Execute(
 	changes := wrapChanges(changesCh)
 	changes.set(svc.Status{State: svc.StartPending})
 
+	if ws.notifyEnabled() {
+		resetReadyWait()
+	}
+
 	if err := ws.i.Start(ws); err != nil {
 		ws.setError(err)
 		return true, 1
+	}
+
+	if ws.notifyEnabled() {
+		waitReady(ws.Timeout.Start)
 	}
 
 	cmdsAccepted := svc.AcceptStop | svc.AcceptShutdown | svc.AcceptSessionChange | svc.AcceptPreShutdown

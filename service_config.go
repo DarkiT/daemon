@@ -112,6 +112,9 @@ type Config struct {
 
 	// AllowSudoFallback 允许在缺少降权能力时回退到 su。
 	AllowSudoFallback bool
+
+	// Force 为 true 时 Install 覆盖已有服务配置，用于幂等升级。
+	Force bool
 }
 
 // Validate 校验跨平台服务配置。
@@ -150,6 +153,46 @@ func validateTimeout(t TimeoutConfig) error {
 		return ErrInvalidTimeout
 	}
 	return nil
+}
+
+func (c *Config) forceInstall() bool {
+	if c == nil {
+		return false
+	}
+	return c.Force || c.Option.bool(OptionForceInstall, false)
+}
+
+func (c *Config) setInstallForce(v bool) {
+	if c != nil {
+		c.Force = v
+	}
+}
+
+func (c *Config) isUserService() bool {
+	if c == nil {
+		return false
+	}
+	return c.Option.bool(optionUserService, optionUserServiceDefault)
+}
+
+func (c *Config) notifyEnabled() bool {
+	if c == nil {
+		return false
+	}
+	if c.Option.bool(OptionNotify, false) {
+		return true
+	}
+	return strings.EqualFold(c.Option.string(OptionType, ""), "notify")
+}
+
+func (c *Config) systemdType() string {
+	if c.notifyEnabled() {
+		return "notify"
+	}
+	if c == nil {
+		return ""
+	}
+	return c.Option.string(OptionType, "")
 }
 
 func (c *Config) ensureOption() KeyValue {

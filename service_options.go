@@ -114,4 +114,10 @@ const (
 	OptionPassword = "Password"
 	// OptionDelayedAutoStart Windows：延迟自动启动。
 	OptionDelayedAutoStart = "DelayedAutoStart"
+	// OptionForceInstall 覆盖已有服务配置，等价于 Config.Force。
+	OptionForceInstall = "ForceInstall"
+	// OptionNotify 启用就绪通知（systemd Type=notify）。
+	OptionNotify = "Notify"
+	// OptionType systemd：服务类型，如 simple / notify。
+	OptionType = "Type"
 )

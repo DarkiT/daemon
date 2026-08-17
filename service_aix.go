@@ -116,6 +116,9 @@ func (s *aixService) configPath() (string, error) {
 }
 
 func (s *aixService) Install() error {
+	if err := s.Config.beginInstall(); err != nil {
+		return err
+	}
 	// Install service
 	path, err := s.execPath()
 	if err != nil {
@@ -146,11 +149,7 @@ func (s *aixService) Install() error {
 	if err != nil {
 		return err
 	}
-	if _, err = os.Stat(confPath); err == nil {
-		return fmt.Errorf("Init already exists: %s", confPath)
-	}
-
-	f, err := os.Create(confPath)
+	f, _, err := openInstallFile(confPath, 0o755, s.forceInstall())
 	if err != nil {
 		return err
 	}
@@ -190,6 +189,9 @@ func (s *aixService) Install() error {
 }
 
 func (s *aixService) Uninstall() error {
+	if err := s.Config.beginUninstall(); err != nil {
+		return err
+	}
 	if err := s.Stop(); err != nil {
 		return err
 	}

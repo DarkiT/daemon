@@ -78,16 +78,14 @@ func (s *sysv) template() *template.Template {
 }
 
 func (s *sysv) Install() error {
+	if err := s.Config.beginInstall(); err != nil {
+		return err
+	}
 	confPath, err := s.configPath()
 	if err != nil {
 		return err
 	}
-	_, err = os.Stat(confPath)
-	if err == nil {
-		return fmt.Errorf("Init already exists: %s", confPath)
-	}
-
-	f, err := os.Create(confPath)
+	f, existed, err := openInstallFile(confPath, 0o755, s.forceInstall())
 	if err != nil {
 		return err
 	}
@@ -147,6 +145,9 @@ func (s *sysv) Install() error {
 		}
 	}
 	if len(linkErrs) > 0 {
+		if rb := rollbackNewInstallFile(confPath, existed); rb != nil {
+			return fmt.Errorf("install %s: rc symlink errors: %w; rollback: %v", s.Name, errors.Join(linkErrs...), rb)
+		}
 		return fmt.Errorf("install %s: rc symlink errors: %w", s.Name, errors.Join(linkErrs...))
 	}
 
@@ -154,6 +155,9 @@ func (s *sysv) Install() error {
 }
 
 func (s *sysv) Uninstall() error {
+	if err := s.Config.beginUninstall(); err != nil {
+		return err
+	}
 	cp, err := s.configPath()
 	if err != nil {
 		return err
@@ -235,7 +239,7 @@ const sysvScript = `{{- $deps := .Config.GroupDependenciesByType -}}
 #!/bin/sh
 # For RedHat and cousins:
 # chkconfig: - 99 01
-# description: {{.Description}}
+# description: {{.Description | oneline}}
 # processname: {{.Path}}
 
 ### BEGIN INIT INFO
@@ -248,8 +252,8 @@ const sysvScript = `{{- $deps := .Config.GroupDependenciesByType -}}
 # Required-Stop:
 # Default-Start:     2 3 4 5
 # Default-Stop:      0 1 6
-# Short-Description: {{.DisplayName}}
-# Description:       {{.Description}}
+# Short-Description: {{.DisplayName | oneline}}
+# Description:       {{.Description | oneline}}
 ### END INIT INFO
 
 cmd="{{.Path}}{{range .Arguments}} {{.|cmd}}{{end}}"

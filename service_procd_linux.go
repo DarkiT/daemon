@@ -54,16 +54,14 @@ func (p *procd) template() *template.Template {
 }
 
 func (p *procd) Install() error {
+	if err := p.Config.beginInstall(); err != nil {
+		return err
+	}
 	confPath, err := p.configPath()
 	if err != nil {
 		return err
 	}
-	_, err = os.Stat(confPath)
-	if err == nil {
-		return fmt.Errorf("init already exists: %q", confPath)
-	}
-
-	f, err := os.Create(confPath)
+	f, existed, err := openInstallFile(confPath, 0o755, p.forceInstall())
 	if err != nil {
 		return err
 	}
@@ -93,10 +91,16 @@ func (p *procd) Install() error {
 		return err
 	}
 
-	if err = os.Symlink(confPath, filepath.Join(sysvEtcDir, procdRcDir, "S50"+p.Name)); err != nil {
+	if err = os.Symlink(confPath, filepath.Join(sysvEtcDir, procdRcDir, "S50"+p.Name)); err != nil && !errors.Is(err, os.ErrExist) {
+		if rb := rollbackNewInstallFile(confPath, existed); rb != nil {
+			return fmt.Errorf("%v; rollback: %v", err, rb)
+		}
 		return err
 	}
-	if err = os.Symlink(confPath, filepath.Join(sysvEtcDir, procdRcDir, "K02"+p.Name)); err != nil {
+	if err = os.Symlink(confPath, filepath.Join(sysvEtcDir, procdRcDir, "K02"+p.Name)); err != nil && !errors.Is(err, os.ErrExist) {
+		if rb := rollbackNewInstallFile(confPath, existed); rb != nil {
+			return fmt.Errorf("%v; rollback: %v", err, rb)
+		}
 		return err
 	}
 
@@ -104,6 +108,9 @@ func (p *procd) Install() error {
 }
 
 func (p *procd) Uninstall() error {
+	if err := p.Config.beginUninstall(); err != nil {
+		return err
+	}
 	if err := run(p.scriptPath, "disable"); err != nil {
 		return err
 	}

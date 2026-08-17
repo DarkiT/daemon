@@ -295,3 +295,16 @@ func WithOnFailure(action string) ConfigOption {
 func WithOnFailureDelay(d time.Duration) ConfigOption {
 	return WithOption(OptionOnFailureDelay, d)
 }
+
+// WithForce 使 Install 覆盖已有配置，用于幂等升级。
+func WithForce(enabled bool) ConfigOption {
+	return func(c *Config) error {
+		c.Force = enabled
+		return nil
+	}
+}
+
+// WithNotify 启用就绪通知（systemd Type=notify，Windows 延迟报 Running）。
+func WithNotify(enabled bool) ConfigOption {
+	return WithOption(OptionNotify, enabled)
+}

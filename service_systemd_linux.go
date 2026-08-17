@@ -171,17 +171,15 @@ func (s *systemd) isUserService() bool {
 }
 
 func (s *systemd) Install() error {
+	if err := s.Config.beginInstall(); err != nil {
+		return err
+	}
 	confPath, err := s.configPath()
 	if err != nil {
 		return err
 	}
 	s.Config.warnLegacyDependencies(ConsoleLogger)
-	_, err = os.Stat(confPath)
-	if err == nil {
-		return fmt.Errorf("Init already exists: %s", confPath)
-	}
-
-	f, err := os.OpenFile(confPath, os.O_WRONLY|os.O_CREATE, 0o644)
+	f, existed, err := openInstallFile(confPath, 0o644, s.forceInstall())
 	if err != nil {
 		return err
 	}
@@ -223,6 +221,7 @@ func (s *systemd) Install() error {
 		ExecStopPost          []string
 		OnFailureUnit         string
 		WantedBy              string
+		Type                  string
 	}{
 		Config:                s.Config,
 		Path:                  path,
@@ -247,6 +246,7 @@ func (s *systemd) Install() error {
 		ExecStopPost:          optionStringSlice(s.Option, optionExecStopPost),
 		OnFailureUnit:         strings.Join(optionStringSlice(s.Option, optionOnFailureUnit), " "),
 		WantedBy:              wantedBy,
+		Type:                  s.systemdType(),
 	}
 
 	err = s.template().Execute(f, to)
@@ -254,21 +254,22 @@ func (s *systemd) Install() error {
 		return err
 	}
 
-	// enable 失败时回滚已写入的 unit 文件，避免残留半安装 unit——
-	// 否则下次 Install 的 os.Stat 会命中 "already exists" 而无法自愈。
+	// enable 失败时：新建 unit 才回滚删除；覆盖安装保留原文件，避免升级中途丢掉已有 unit。
 	if err := s.runAction("enable"); err != nil {
 		f.Close()
-		if rmErr := os.Remove(confPath); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
+		if rmErr := rollbackNewInstallFile(confPath, existed); rmErr != nil {
 			return fmt.Errorf("enable failed: %v; rollback remove unit failed: %v", err, rmErr)
 		}
 		return err
 	}
 
-	// daemon-reload 失败同样回滚：enable 已生效，先 disable 撤销再删除 unit 文件。
+	// daemon-reload 失败：新建才 disable+删除；覆盖安装只撤销本次 enable 之外的副作用。
 	if err := s.run("daemon-reload"); err != nil {
-		_ = s.runAction("disable")
+		if !existed {
+			_ = s.runAction("disable")
+		}
 		f.Close()
-		if rmErr := os.Remove(confPath); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
+		if rmErr := rollbackNewInstallFile(confPath, existed); rmErr != nil {
 			return fmt.Errorf("daemon-reload failed: %v; rollback remove unit failed: %v", err, rmErr)
 		}
 		return err
@@ -278,6 +279,9 @@ func (s *systemd) Install() error {
 }
 
 func (s *systemd) Uninstall() error {
+	if err := s.Config.beginUninstall(); err != nil {
+		return err
+	}
 	err := s.runAction("disable")
 	if err != nil {
 		return err
@@ -418,58 +422,51 @@ func optionStringSlice(opt KeyValue, name string) []string {
 }
 
 const systemdScript = `[Unit]
-Description={{.Description}}
+Description={{.Description | oneline}}
 ConditionFileIsExecutable={{.Path|cmdEscape}}
-{{if .StructuredDeps}}
-{{$deps := .GroupDependenciesByType}}
-{{if $deps.after}}After={{join $deps.after " "}}
-{{end}}{{if $deps.before}}Before={{join $deps.before " "}}
-{{end}}{{if $deps.require}}Requires={{join $deps.require " "}}
-{{end}}{{if $deps.want}}Wants={{join $deps.want " "}}
-{{end}}{{else}}
-{{range $i, $dep := .Dependencies}}
-{{$dep}}
-{{end}}{{end}}
-{{if .OnFailureUnit}}
+{{if .StructuredDeps}}{{$deps := .GroupDependenciesByType}}{{kv "After" (join $deps.after " ")}}{{kv "Before" (join $deps.before " ")}}{{kv "Requires" (join $deps.require " ")}}{{kv "Wants" (join $deps.want " ")}}{{else}}{{range $i, $dep := .Dependencies}}
+{{$dep | oneline}}
+{{end}}{{end}}{{if .OnFailureUnit}}
 # OnFailure 钩子：失败时激活的 unit 列表，可与 Windows OnFailure 语义区分
-OnFailure={{.OnFailureUnit}}
+OnFailure={{.OnFailureUnit | oneline}}
 {{end}}{{if gt .StartLimitIntervalSec 0}}
 # StartLimit* 指令属于 Unit 段（systemd v230+）；写在 Service 段会被忽略
 StartLimitIntervalSec={{.StartLimitIntervalSec}}
-{{end}}{{if gt .StartLimitBurst 0}}StartLimitBurst={{.StartLimitBurst}}
+{{end}}{{if gt .StartLimitBurst 0}}
+StartLimitBurst={{.StartLimitBurst}}
 {{end}}
 
 [Service]
-{{with .ExecStartPre}}
+{{kv "Type" .Type}}{{with .ExecStartPre}}
 # ExecStartPre 钩子：主进程启动前执行，支持多条 ExecStartPre= 命令
-{{range .}}ExecStartPre={{.}}
-{{end}}{{end}}
+{{range .}}{{kv "ExecStartPre" .}}{{end}}{{end}}
 ExecStart={{.Path|cmdEscape}}{{range .Arguments}} {{.|cmd}}{{end}}
 {{with .ExecStartPost}}
 # ExecStartPost 钩子：主进程启动后执行，按 systemd ExecStartPost= 语法书写
-{{range .}}ExecStartPost={{.}}
-{{end}}{{end}}
-{{if .ChRoot}}RootDirectory={{.ChRoot|cmd}}
-{{end}}{{if .WorkingDirectory}}WorkingDirectory={{.WorkingDirectory|cmdEscape}}
-{{end}}{{if .UserName}}User={{.UserName}}
-{{end}}{{if .ReloadSignal}}ExecReload=/bin/kill -{{.ReloadSignal}} "$MAINPID"
-{{end}}{{if .PIDFile}}PIDFile={{.PIDFile|cmd}}
-{{end}}{{if and .LogOutput .HasOutputFileSupport}}
+{{range .}}{{kv "ExecStartPost" .}}{{end}}{{end}}
+{{if .ChRoot}}{{kv "RootDirectory" (.ChRoot|cmd)}}{{end}}{{if .WorkingDirectory}}{{kv "WorkingDirectory" (.WorkingDirectory|cmdEscape)}}{{end}}{{kv "User" .UserName}}{{if .ReloadSignal}}
+ExecReload=/bin/kill -{{.ReloadSignal | oneline}} "$MAINPID"
+{{end}}{{if .PIDFile}}{{kv "PIDFile" (.PIDFile|cmd)}}{{end}}{{if and .LogOutput .HasOutputFileSupport}}
 StandardOutput=file:{{.LogDirectory}}/{{.Name}}.out
 StandardError=file:{{.LogDirectory}}/{{.Name}}.err
-{{end}}{{if gt .LimitNOFILE -1 }}LimitNOFILE={{.LimitNOFILE}}
-{{end}}{{if .Restart}}Restart={{.Restart}}
-{{end}}{{if .SuccessExitStatus}}SuccessExitStatus={{.SuccessExitStatus}}
-{{end}}{{if .RestartSecOption}}RestartSec={{.RestartSecOption}}{{else if gt .Config.Timeout.Restart 0}}RestartSec={{.Config.Timeout.Restart.Seconds}}{{else if .RestartSecDefault}}RestartSec={{.RestartSecDefault}}{{end}}
-{{if .EnvFile}}EnvironmentFile=-{{.EnvFile}}
-{{end}}{{if .KillMode }}KillMode={{.KillMode}}
-{{end}}{{if .KillSignal }}KillSignal={{.KillSignal}}
-{{end}}{{if .TimeoutStopSec }}TimeoutStopSec={{.TimeoutStopSec}}{{else if gt .Config.Timeout.Stop 0}}TimeoutStopSec={{.Config.Timeout.Stop.Seconds}}{{end}}
-{{if gt .Config.Timeout.Start 0}}TimeoutStartSec={{.Config.Timeout.Start.Seconds}}
+{{end}}{{if gt .LimitNOFILE -1 }}
+LimitNOFILE={{.LimitNOFILE}}
+{{end}}{{kv "Restart" .Restart}}{{kv "SuccessExitStatus" .SuccessExitStatus}}{{if .RestartSecOption}}
+RestartSec={{.RestartSecOption}}
+{{else if gt .Config.Timeout.Restart 0}}
+RestartSec={{.Config.Timeout.Restart.Seconds}}
+{{else if .RestartSecDefault}}
+RestartSec={{.RestartSecDefault}}
+{{end}}
+{{if .EnvFile}}{{kv "EnvironmentFile" (printf "-%s" .EnvFile)}}{{end}}{{kv "KillMode" .KillMode}}{{kv "KillSignal" .KillSignal}}{{if .TimeoutStopSec }}
+TimeoutStopSec={{.TimeoutStopSec}}
+{{else if gt .Config.Timeout.Stop 0}}
+TimeoutStopSec={{.Config.Timeout.Stop.Seconds}}
+{{end}}{{if gt .Config.Timeout.Start 0}}
+TimeoutStartSec={{.Config.Timeout.Start.Seconds}}
 {{end}}{{with .ExecStopPost}}
 # ExecStopPost 钩子：服务停止后执行的清理命令，遵循 systemd ExecStopPost= 语法
-{{range .}}ExecStopPost={{.}}
-{{end}}{{end}}
+{{range .}}{{kv "ExecStopPost" .}}{{end}}{{end}}
 
 {{range $k, $v := .EnvVars}}
 Environment={{systemdEnv $k $v}}

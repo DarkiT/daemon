@@ -92,14 +92,12 @@ func (s *darwinLaunchdService) template() *template.Template {
 }
 
 func (s *darwinLaunchdService) Install() error {
+	if err := s.Config.beginInstall(); err != nil {
+		return err
+	}
 	confPath, err := s.getServiceFilePath()
 	if err != nil {
 		return err
-	}
-
-	_, err = os.Stat(confPath)
-	if err == nil {
-		return fmt.Errorf("Init already exists: %s", confPath)
 	}
 
 	if s.userService {
@@ -108,17 +106,16 @@ func (s *darwinLaunchdService) Install() error {
 		}
 	}
 
-	f, err := os.Create(confPath)
+	f, existed, err := openInstallFile(confPath, 0o644, s.forceInstall())
 	if err != nil {
 		return err
 	}
 	defer f.Close()
 
-	// render 失败会在 confPath 留下空或半截 plist，下次 Install 的 os.Stat 会命中
-	// "already exists" 从而无法自愈。此处失败时主动清理已创建的半成品文件再返回错误。
+	// render 失败：新建 plist 才删除；覆盖安装保留原文件以免升级半失败后服务消失。
 	if err := s.render(f); err != nil {
 		f.Close()
-		if removeErr := os.Remove(confPath); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
+		if removeErr := rollbackNewInstallFile(confPath, existed); removeErr != nil {
 			return fmt.Errorf("render plist failed: %v; cleanup half-written plist failed: %v", err, removeErr)
 		}
 		return err
@@ -304,6 +301,9 @@ exec "$@"
 }
 
 func (s *darwinLaunchdService) Uninstall() error {
+	if err := s.Config.beginUninstall(); err != nil {
+		return err
+	}
 	s.Stop()
 
 	confPath, err := s.getServiceFilePath()

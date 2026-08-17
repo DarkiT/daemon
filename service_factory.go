@@ -43,6 +43,10 @@ var (
 	ErrUnknownControlAction = errors.New("unknown control action")
 	// ErrUnsupportedImplementation 表示 NewService 收到了既非 Interface 也非 Runner 的实现。
 	ErrUnsupportedImplementation = errors.New("service: implementation must be Interface, Runner, or func(context.Context) error")
+	// ErrAlreadyInstalled 表示服务已安装且未开启 Force 覆盖。
+	ErrAlreadyInstalled = errors.New("service already installed")
+	// ErrPermission 表示当前权限不足以执行系统级安装/卸载。
+	ErrPermission = errors.New("insufficient privileges")
 )
 
 func isNilValue(v interface{}) bool {

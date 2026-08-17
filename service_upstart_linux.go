@@ -6,7 +6,6 @@ package service
 
 import (
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -132,16 +131,14 @@ func (s *upstart) template() *template.Template {
 }
 
 func (s *upstart) Install() error {
+	if err := s.Config.beginInstall(); err != nil {
+		return err
+	}
 	confPath, err := s.configPath()
 	if err != nil {
 		return err
 	}
-	_, err = os.Stat(confPath)
-	if err == nil {
-		return fmt.Errorf("Init already exists: %s", confPath)
-	}
-
-	f, err := os.Create(confPath)
+	f, _, err := openInstallFile(confPath, 0o644, s.forceInstall())
 	if err != nil {
 		return err
 	}
@@ -183,6 +180,9 @@ func (s *upstart) Install() error {
 }
 
 func (s *upstart) Uninstall() error {
+	if err := s.Config.beginUninstall(); err != nil {
+		return err
+	}
 	cp, err := s.configPath()
 	if err != nil {
 		return err
@@ -240,7 +240,7 @@ func (s *upstart) Restart() error {
 // the program before the Stop handler can run.
 //
 //nolint:lll,dupword
-const upstartScript = `# {{.Description}}
+const upstartScript = `# {{.Description | oneline}}
 
 # 钩子说明：Config.Option["PreStartScript"] / ["PostStopScript"] 若提供，将原样注入对应 upstart script 块。
 

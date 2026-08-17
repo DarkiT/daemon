@@ -5,7 +5,6 @@
 package service
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
 	"text/template"
@@ -101,6 +100,9 @@ func (s *freebsdService) configPath() (string, error) {
 }
 
 func (s *freebsdService) Install() error {
+	if err := s.Config.beginInstall(); err != nil {
+		return err
+	}
 	path, err := s.execPath()
 	if err != nil {
 		return err
@@ -111,12 +113,7 @@ func (s *freebsdService) Install() error {
 	if err != nil {
 		return err
 	}
-	_, err = os.Stat(confPath)
-	if err == nil {
-		return fmt.Errorf("Init already exists: %s", confPath)
-	}
-
-	f, err := os.Create(confPath)
+	f, _, err := openInstallFile(confPath, 0o755, s.forceInstall())
 	if err != nil {
 		return err
 	}
@@ -143,6 +140,9 @@ func (s *freebsdService) Install() error {
 }
 
 func (s *freebsdService) Uninstall() error {
+	if err := s.Config.beginUninstall(); err != nil {
+		return err
+	}
 	cp, err := s.configPath()
 	if err != nil {
 		return err

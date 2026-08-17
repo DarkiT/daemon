@@ -98,16 +98,14 @@ func (s *rcs) template() *template.Template {
 }
 
 func (s *rcs) Install() error {
+	if err := s.Config.beginInstall(); err != nil {
+		return err
+	}
 	confPath, err := s.configPath()
 	if err != nil {
 		return err
 	}
-	_, err = os.Stat(confPath)
-	if err == nil {
-		return fmt.Errorf("Init already exists: %s", confPath)
-	}
-
-	f, err := os.Create(confPath)
+	f, existed, err := openInstallFile(confPath, 0o755, s.forceInstall())
 	if err != nil {
 		return err
 	}
@@ -137,7 +135,10 @@ func (s *rcs) Install() error {
 		return err
 	}
 
-	if err = os.Symlink(confPath, filepath.Join(rcsEtcDir, rcsRcDir, "S50"+s.Name)); err != nil {
+	if err = os.Symlink(confPath, filepath.Join(rcsEtcDir, rcsRcDir, "S50"+s.Name)); err != nil && !errors.Is(err, os.ErrExist) {
+		if rb := rollbackNewInstallFile(confPath, existed); rb != nil {
+			return fmt.Errorf("%v; rollback: %v", err, rb)
+		}
 		return err
 	}
 
@@ -145,6 +146,9 @@ func (s *rcs) Install() error {
 }
 
 func (s *rcs) Uninstall() error {
+	if err := s.Config.beginUninstall(); err != nil {
+		return err
+	}
 	cp, err := s.configPath()
 	if err != nil {
 		return err

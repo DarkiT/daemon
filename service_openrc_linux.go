@@ -90,16 +90,14 @@ func (s *openrc) configPath() (string, error) {
 }
 
 func (s *openrc) Install() error {
+	if err := s.Config.beginInstall(); err != nil {
+		return err
+	}
 	confPath, err := s.configPath()
 	if err != nil {
 		return err
 	}
-	_, err = os.Stat(confPath)
-	if err == nil {
-		return fmt.Errorf("Init already exists: %s", confPath)
-	}
-
-	f, err := os.Create(confPath)
+	f, existed, err := openInstallFile(confPath, 0o755, s.forceInstall())
 	if err != nil {
 		return err
 	}
@@ -129,11 +127,22 @@ func (s *openrc) Install() error {
 	if err != nil {
 		return err
 	}
-	// run rc-update
-	return s.runAction("add")
+	if err := s.runAction("add"); err != nil {
+		if existed {
+			return nil
+		}
+		if rb := rollbackNewInstallFile(confPath, false); rb != nil {
+			return fmt.Errorf("rc-update add failed: %v; rollback: %v", err, rb)
+		}
+		return err
+	}
+	return nil
 }
 
 func (s *openrc) Uninstall() error {
+	if err := s.Config.beginUninstall(); err != nil {
+		return err
+	}
 	confPath, err := s.configPath()
 	if err != nil {
 		return err
@@ -219,8 +228,8 @@ func (s *openrc) run(action string, args ...string) error {
 
 const openRCScript = `#!/sbin/openrc-run
 supervisor=supervise-daemon
-name="{{.Name}}"
-description="{{if .Description}}{{.Description}}{{else}}{{.DisplayName}}{{end}}"
+name="{{.Name | oneline}}"
+description="{{if .Description}}{{.Description | oneline}}{{else}}{{.DisplayName | oneline}}{{end}}"
 command={{.Path|cmdEscape}}
 {{if .Arguments}}
 command_args="{{range .Arguments}}{{.}} {{end}}"
@@ -238,12 +247,20 @@ export {{$k}}={{$v|shquote}}
 depend() {
 {{if .StructuredDeps}}
 {{$deps := .GroupDependenciesByType}}
-{{if $deps.require}}    need {{join $deps.require " "}}
-{{end}}{{if or $deps.after $deps.want}}    use {{join (concat $deps.after $deps.want) " "}}
-{{end}}{{if $deps.before}}    before {{join $deps.before " "}}
-{{end}}{{else}}
-{{range .Dependencies}}    {{.}}
-{{end}}{{end}}
+{{if $deps.require}}
+    need {{join $deps.require " "}}
+{{end}}
+{{if or $deps.after $deps.want}}
+    use {{join (concat $deps.after $deps.want) " "}}
+{{end}}
+{{if $deps.before}}
+    before {{join $deps.before " "}}
+{{end}}
+{{else}}
+{{range .Dependencies}}
+    {{.}}
+{{end}}
+{{end}}
 }
 {{end}}
 `

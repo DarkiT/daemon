@@ -6,7 +6,10 @@ package service
 
 import (
 	"context"
+	"fmt"
+	"io"
 	"os"
+	"strings"
 )
 
 // commandArgs 返回进程控制参数，测试可替换。
@@ -17,6 +20,9 @@ var commandArgs = func() []string { //nolint:gochecknoglobals
 	return os.Args[1:]
 }
 
+// statusOutput 为 status 动作的输出目标，测试可替换。
+var statusOutput io.Writer = os.Stdout //nolint:gochecknoglobals
+
 type funcRunner func(context.Context) error
 
 func (f funcRunner) Run(ctx context.Context) error {
@@ -24,15 +30,49 @@ func (f funcRunner) Run(ctx context.Context) error {
 }
 
 // Execute 根据 args 运行服务或执行控制动作。
-// args 为空时调用 s.Run()；否则将第一个参数交给 Control。
+// 仅当首个参数（或 --service/--service=）是合法控制动作时才拦截；
+// 业务参数如 --config 会落到 Run，避免吞掉应用自己的 flag。
 func Execute(s Service, args ...string) error {
 	if isNilValue(s) {
 		return ErrNilService
 	}
-	if len(args) == 0 {
+	action, ok := takeControlAction(args)
+	if !ok {
 		return s.Run()
 	}
-	return Control(s, args[0])
+	return Control(s, action)
+}
+
+func takeControlAction(args []string) (string, bool) {
+	if len(args) == 0 {
+		return "", false
+	}
+	if IsValidControlAction(args[0]) {
+		return args[0], true
+	}
+	switch args[0] {
+	case "--service", "-service":
+		if len(args) > 1 && IsValidControlAction(args[1]) {
+			return args[1], true
+		}
+		return "", false
+	}
+	if v, ok := strings.CutPrefix(args[0], "--service="); ok && IsValidControlAction(v) {
+		return v, true
+	}
+	if v, ok := strings.CutPrefix(args[0], "-service="); ok && IsValidControlAction(v) {
+		return v, true
+	}
+	return "", false
+}
+
+func writeStatus(s Service) error {
+	st, err := s.Status()
+	if err != nil {
+		return fmt.Errorf("Failed to status %v: %w", s, err)
+	}
+	_, err = fmt.Fprintln(statusOutput, st.String())
+	return err
 }
 
 // Run 是最简洁的服务入口：用 run 函数与选项创建服务，再按命令行参数 Execute。

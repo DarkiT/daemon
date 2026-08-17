@@ -136,6 +136,9 @@ func (s *solarisService) getFMRI() string {
 }
 
 func (s *solarisService) Install() error {
+	if err := s.Config.beginInstall(); err != nil {
+		return err
+	}
 	confPath, err := s.configPath()
 	if err != nil {
 		return err
@@ -144,8 +147,9 @@ func (s *solarisService) Install() error {
 		return err
 	}
 	_, err = os.Stat(confPath)
-	if err == nil {
-		return fmt.Errorf("Manifest already exists: %s", confPath)
+	existed := err == nil
+	if existed && !s.forceInstall() {
+		return fmt.Errorf("%w: %s", ErrAlreadyInstalled, confPath)
 	}
 
 	path, err := s.execPath()
@@ -162,7 +166,7 @@ func (s *solarisService) Install() error {
 		Display = escaped.String()
 	}
 
-	methodFile, err := os.Create(methodPath)
+	methodFile, _, err := openInstallFile(methodPath, 0o755, true)
 	if err != nil {
 		return err
 	}
@@ -190,7 +194,7 @@ func (s *solarisService) Install() error {
 		return err
 	}
 
-	f, err := os.Create(confPath)
+	f, _, err := openInstallFile(confPath, 0o644, true)
 	if err != nil {
 		return err
 	}
@@ -222,6 +226,7 @@ func (s *solarisService) Install() error {
 	// import service
 	err = run("svcadm", "restart", "manifest-import")
 	if err != nil {
+		_ = rollbackNewInstallFile(confPath, existed)
 		return err
 	}
 
@@ -229,6 +234,9 @@ func (s *solarisService) Install() error {
 }
 
 func (s *solarisService) Uninstall() error {
+	if err := s.Config.beginUninstall(); err != nil {
+		return err
+	}
 	s.Stop()
 
 	confPath, err := s.configPath()

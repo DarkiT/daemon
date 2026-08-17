@@ -108,7 +108,73 @@ func (ws *windowsService) validateDependencies(manager windowsServiceManager, de
 	return nil
 }
 
+func windowsBinaryPath(exepath string, args []string) string {
+	quote := func(s string) string {
+		return `"` + strings.ReplaceAll(s, `"`, `""`) + `"`
+	}
+	path := quote(exepath)
+	for _, a := range args {
+		path += " " + quote(a)
+	}
+	return path
+}
+
+func (ws *windowsService) updateInstalledService(
+	s *mgr.Service, exepath string, dependencies []string, startType int32, serviceType uint32,
+) error {
+	cfg, err := s.Config()
+	if err != nil {
+		return err
+	}
+	cfg.DisplayName = ws.DisplayName
+	cfg.Description = ws.Description
+	cfg.StartType = uint32(startType)
+	cfg.ServiceStartName = ws.UserName
+	cfg.Password = ws.Option.string(OptionPassword, "")
+	cfg.Dependencies = dependencies
+	cfg.DelayedAutoStart = ws.Option.bool(OptionDelayedAutoStart, false)
+	cfg.ServiceType = serviceType
+	cfg.BinaryPathName = windowsBinaryPath(exepath, ws.Arguments)
+	if err := s.UpdateConfig(cfg); err != nil {
+		return err
+	}
+	if err := ws.setEnvironmentVariablesInRegistry(); err != nil {
+		return err
+	}
+	if onFailure := ws.Option.string(OnFailure, ""); onFailure != "" {
+		delay, err := ws.parseFailureDelay()
+		if err != nil {
+			return err
+		}
+		var actionType int
+		switch onFailure {
+		case OnFailureReboot:
+			actionType = mgr.ComputerReboot
+		case OnFailureRestart:
+			actionType = mgr.ServiceRestart
+		case OnFailureNoAction:
+			actionType = mgr.NoAction
+		default:
+			actionType = mgr.ServiceRestart
+		}
+		if err := s.SetRecoveryActions([]mgr.RecoveryAction{{
+			Type:  actionType,
+			Delay: delay,
+		}}, uint32(ws.Option.int(OnFailureResetPeriod, 10))); err != nil {
+			return err
+		}
+	}
+	err = eventlog.InstallAsEventCreate(ws.Name, eventlog.Error|eventlog.Warning|eventlog.Info)
+	if err != nil && !strings.Contains(err.Error(), "exists") {
+		return fmt.Errorf("SetupEventLogSource() failed: %v", err)
+	}
+	return nil
+}
+
 func (ws *windowsService) Install() error {
+	if err := ws.Config.beginInstall(); err != nil {
+		return err
+	}
 	exepath, err := ws.execPath()
 	if err != nil {
 		return err
@@ -121,9 +187,13 @@ func (ws *windowsService) Install() error {
 	defer m.Disconnect()
 
 	s, err := m.OpenService(ws.Name)
-	if err == nil {
+	exists := err == nil
+	if exists && !ws.forceInstall() {
 		s.Close()
-		return fmt.Errorf("service %s already exists", ws.Name)
+		return fmt.Errorf("%w: %s", ErrAlreadyInstalled, ws.Name)
+	}
+	if exists {
+		defer s.Close()
 	}
 
 	dependencies := ws.convertStructuredDeps()
@@ -147,6 +217,9 @@ func (ws *windowsService) Install() error {
 
 	if err := ws.validateDependencies(mgrServiceManager{mgr: m}, dependencies); err != nil {
 		return err
+	}
+	if exists {
+		return ws.updateInstalledService(s, exepath, dependencies, startType, uint32(serviceType))
 	}
 
 	s, err = m.CreateService(ws.Name, exepath, mgr.Config{
@@ -264,6 +337,9 @@ func (ws *windowsService) parseFailureDelay() (time.Duration, error) {
 }
 
 func (ws *windowsService) Uninstall() error {
+	if err := ws.Config.beginUninstall(); err != nil {
+		return err
+	}
 	m, err := mgr.Connect()
 	if err != nil {
 		return err
