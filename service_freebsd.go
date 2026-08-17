@@ -5,12 +5,9 @@
 package service
 
 import (
-	"context"
 	"fmt"
 	"os"
-	"os/signal"
 	"path/filepath"
-	"syscall"
 	"text/template"
 )
 
@@ -185,21 +182,7 @@ func (s *freebsdService) Restart() error {
 }
 
 func (s *freebsdService) Run() error {
-	var err error
-
-	err = s.i.Start(s)
-	if err != nil {
-		return err
-	}
-
-	s.Option.funcSingle(optionRunWait, func() {
-		ctx, stop := signal.NotifyContext(context.Background(),
-			syscall.SIGTERM, os.Interrupt)
-		defer stop()
-		<-ctx.Done()
-	})()
-
-	return s.i.Stop(s)
+	return runService(s.i, s, s.Option)
 }
 
 func (s *freebsdService) Logger(errs chan<- error) (Logger, error) {

@@ -58,6 +58,18 @@ func (r *ServiceRunner) resetLocked() {
 	r.done = nil
 }
 
+// completion 供平台 Run() 在 RunFunc 提前结束时退出等待。
+// 仅 RunFunc 模式在启动后返回有效通道；StartFunc 模式返回 nil，保持信号等待。
+func (r *ServiceRunner) completion() <-chan struct{} {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	if r.RunFunc == nil {
+		return nil
+	}
+	return r.done
+}
+
 func (r *ServiceRunner) resetIfCurrent(ctx context.Context) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -182,17 +194,9 @@ func (r *ServiceRunner) Stop(_ Service) error {
 
 // runWithRecovery 在独立 goroutine 中执行 RunFunc，捕获 panic 并将错误送入 errCh。
 //
-// 设计说明（P2 #9 已评估）：RunFunc 在此 goroutine 中运行，而平台层 Run()
-// （如 systemd.Run / sysv.Run）通过各自独立的 SIGTERM context 阻塞等待信号，
-// 两者不共享取消信号。因此当 RunFunc 提前退出（正常返回或报错/panic）而外部
-// 尚未触发 Stop 时，平台层 Run() 仍会继续阻塞、进程不退出——从 systemd 视角
-// 服务仍为 active，形成"空壳守护进程"。
-//
-// 此处刻意不主动向进程发送信号触发退出：平台层 Run() 仅依赖
-// Interface{Start,Stop} 抽象，若在 runner 内耦合"信号自杀"逻辑，会波及所有
-// 平台以及 StartFunc/StopFunc、多服务同进程等场景，回归面过大。采取的策略是：
-// 将错误送入 errCh（供 Stop 返回），并在"提前退出"时记录日志便于运维感知；
-// 是否让进程随之退出交由调用方在 RunFunc 内自行决定（例如收尾后主动触发退出）。
+// 平台层 Run() 通过 completer 同时等待信号与本函数关闭的 done 通道。
+// RunFunc 提前返回时 done 关闭，Run() 随即调用 Stop 并退出，避免空壳守护进程。
+// 仅 StartFunc 模式没有 completion 通道，仍按信号等待。
 func (r *ServiceRunner) runWithRecovery(
 	ctx context.Context, runFunc func(context.Context) error, errCh chan error, done chan struct{},
 ) {
@@ -210,14 +214,12 @@ func (r *ServiceRunner) runWithRecovery(
 
 	err := runFunc(ctx)
 
-	// ctx 尚未取消即退出，说明 RunFunc 在 Stop 之前提前结束，属异常/需关注场景，
-	// 记录日志以便排查（平台层此时仍会阻塞等待 SIGTERM，进程不会自动退出）。
+	// ctx 尚未取消即退出：记录后由平台 Run() 通过 completion 通道收尾。
 	if ctx.Err() == nil {
 		if err != nil {
 			_ = ConsoleLogger.Errorf("RunFunc exited early with error before Stop: %v", err)
 		} else {
-			_ = ConsoleLogger.Warning(
-				"RunFunc returned before Stop was requested; daemon process may remain alive until signalled")
+			_ = ConsoleLogger.Warning("RunFunc returned before Stop was requested")
 		}
 	}
 

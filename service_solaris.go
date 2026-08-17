@@ -6,16 +6,13 @@ package service
 
 import (
 	"bytes"
-	"context"
 	"encoding/xml"
 	"errors"
 	"fmt"
 	"os"
-	"os/signal"
 	"path/filepath"
 	"regexp"
 	"strings"
-	"syscall"
 	"text/template"
 	"time"
 )
@@ -290,20 +287,7 @@ func (s *solarisService) Restart() error {
 }
 
 func (s *solarisService) Run() error {
-	var err error
-
-	err = s.i.Start(s)
-	if err != nil {
-		return err
-	}
-
-	s.Option.funcSingle(optionRunWait, func() {
-		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
-		defer stop()
-		<-ctx.Done()
-	})()
-
-	return s.i.Stop(s)
+	return runService(s.i, s, s.Option)
 }
 
 func (s *solarisService) Logger(errs chan<- error) (Logger, error) {

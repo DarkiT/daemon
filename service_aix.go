@@ -9,16 +9,13 @@ package service
 
 import (
 	"bytes"
-	"context"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
-	"os/signal"
 	"regexp"
 	"strconv"
 	"strings"
-	"syscall"
 	"text/template"
 	"time"
 )
@@ -259,17 +256,7 @@ func (s *aixService) Restart() error {
 }
 
 func (s *aixService) Run() error {
-	if err := s.i.Start(s); err != nil {
-		return err
-	}
-
-	s.Option.funcSingle(optionRunWait, func() {
-		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
-		defer stop()
-		<-ctx.Done()
-	})()
-
-	return s.i.Stop(s)
+	return runService(s.i, s, s.Option)
 }
 
 func (s *aixService) Logger(errs chan<- error) (Logger, error) {

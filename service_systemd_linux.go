@@ -5,17 +5,14 @@
 package service
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
-	"os/signal"
 	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
-	"syscall"
 	"text/template"
 )
 
@@ -307,18 +304,7 @@ func (s *systemd) SystemLogger(errs chan<- error) (Logger, error) {
 }
 
 func (s *systemd) Run() error {
-	err := s.i.Start(s)
-	if err != nil {
-		return err
-	}
-
-	s.Option.funcSingle(optionRunWait, func() {
-		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
-		defer stop()
-		<-ctx.Done()
-	})()
-
-	return s.i.Stop(s)
+	return runService(s.i, s, s.Option)
 }
 
 func (s *systemd) Status() (Status, error) {

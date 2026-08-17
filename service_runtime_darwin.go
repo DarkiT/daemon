@@ -5,16 +5,13 @@
 package service
 
 import (
-	"context"
 	"fmt"
 	"os"
-	"os/signal"
 	"os/user"
 	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 )
 
@@ -137,19 +134,7 @@ func (s *darwinLaunchdService) Platform() string {
 }
 
 func (s *darwinLaunchdService) Run() error {
-	err := s.i.Start(s)
-	if err != nil {
-		return err
-	}
-
-	s.Option.funcSingle(optionRunWait, func() {
-		ctx, stop := signal.NotifyContext(context.Background(),
-			syscall.SIGTERM, os.Interrupt)
-		defer stop()
-		<-ctx.Done()
-	})()
-
-	return s.i.Stop(s)
+	return runService(s.i, s, s.Option)
 }
 
 func (s *darwinLaunchdService) Logger(errs chan<- error) (Logger, error) {

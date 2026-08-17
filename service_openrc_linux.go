@@ -2,15 +2,12 @@ package service
 
 import (
 	"bytes"
-	"context"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
-	"os/signal"
 	"path/filepath"
 	"regexp"
-	"syscall"
 	"text/template"
 	"time"
 )
@@ -159,18 +156,7 @@ func (s *openrc) SystemLogger(errs chan<- error) (Logger, error) {
 }
 
 func (s *openrc) Run() error {
-	err := s.i.Start(s)
-	if err != nil {
-		return err
-	}
-
-	s.Option.funcSingle(optionRunWait, func() {
-		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
-		defer stop()
-		<-ctx.Done()
-	})()
-
-	return s.i.Stop(s)
+	return runService(s.i, s, s.Option)
 }
 
 func (s *openrc) Status() (Status, error) {

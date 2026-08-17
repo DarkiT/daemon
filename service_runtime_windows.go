@@ -5,10 +5,7 @@
 package service
 
 import (
-	"context"
 	"fmt"
-	"os"
-	"os/signal"
 	"sync"
 
 	"golang.org/x/sys/windows/svc"
@@ -308,16 +305,7 @@ func (ws *windowsService) Run() error {
 		return nil
 	}
 
-	if err := ws.i.Start(ws); err != nil {
-		return err
-	}
-
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
-	defer stop()
-
-	<-ctx.Done()
-
-	return ws.i.Stop(ws)
+	return runService(ws.i, ws, ws.Option)
 }
 
 func (ws *windowsService) Logger(errs chan<- error) (Logger, error) {
