@@ -171,6 +171,7 @@ fixtures/
 Dockerfile.dev
 docker-compose.override.yml
 .dockerignore
+linux_test/e2e/.bin/
 
 # 监控和日志
 prometheus.yml

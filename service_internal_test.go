@@ -3,6 +3,7 @@ package service
 import (
 	"errors"
 	"testing"
+	"time"
 )
 
 type fakeSystem struct {
@@ -34,6 +35,17 @@ func TestKeyValueAccessors(t *testing.T) {
 	}
 	if kv.string("s", "") != "text" || kv.string("missing", "d") != "d" {
 		t.Fatalf("string accessor failed")
+	}
+
+	kv["i64"] = int64(8)
+	kv["fint"] = float64(4)
+	kv["fpartial"] = 1.5
+	kv["dur"] = 3 * time.Second
+	if kv.int("i64", 0) != 8 || kv.int("fint", 0) != 4 || kv.int("fpartial", 9) != 9 {
+		t.Fatalf("int coercion failed")
+	}
+	if kv.string("i64", "") != "8" || kv.string("dur", "") != "3" {
+		t.Fatalf("string coercion failed")
 	}
 	if kv.float64("f", 0) != 1.5 || kv.float64("missing", 2) != 2 {
 		t.Fatalf("float accessor failed")

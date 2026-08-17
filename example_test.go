@@ -55,6 +55,26 @@ func Example_runnerInterface() {
 	// working 3
 }
 
+// Example_configOptions 展示函数式选项构造跨平台配置。
+func Example_configOptions() {
+	cfg, err := service.NewConfig(
+		service.WithName("demo"),
+		service.WithDisplayName("Demo Service"),
+		service.WithAfter("network.target"),
+		service.WithRequire("postgresql"),
+		service.WithRestart("on-failure"),
+		service.WithUserService(false),
+	)
+	if err != nil {
+		fmt.Println("config error")
+		return
+	}
+	fmt.Println(cfg.Name, len(cfg.StructuredDeps))
+
+	// Output:
+	// demo 2
+}
+
 // Example_runnerWithTimeout 展示自定义超时配置。
 func Example_runnerWithTimeout() {
 	runner := service.NewServiceRunner(func(ctx context.Context) error {
