@@ -4,7 +4,9 @@
 
 ## 特性
 
-- **一行入口**：`service.Run(fn, WithName(...), WithAfter(...))` 创建、校验并按命令行执行 `install/start/stop`；也可用 `NewConfig` / `NewService` / `Execute` 拆开调用。
+- **一行入口**：`service.Run(fn, WithName(...), WithAfter(...))` 创建、校验并按命令行执行 `install/start/stop/status/reinstall`；也可用 `NewConfig` / `NewService` / `Execute` 拆开调用。
+- **幂等升级**：默认 `Install` 仍拒绝已存在配置；`WithForce(true)` 或 `reinstall` 覆盖 unit/脚本且不先卸载。
+- **就绪通知**：`WithNotify(true)` + `service.Ready()` 生成 systemd `Type=notify` 并发送 `READY=1`；Windows 延迟报 Running。
 - **简化 API**：Runner 接口和 ServiceRunner 辅助类，消除 goroutine/channel 样板代码。使用 `NewFromRunner` 或 `NewService` 即可将 Runner 实现适配为服务，无需手动包装。
 - StructuredDeps 跨平台依赖管理（after/before/require/want 自动映射，各平台自动降级或告警）。`After` / `Require` 构造函数与 `WithAfter` / `WithRequire` 选项可避免手写类型字段。
 - TimeoutConfig 启动 / 停止 / 重启超时统一配置，未设置时采用平台默认值。
@@ -25,7 +27,7 @@
 
 ### 方式一：`Run` + 函数式选项（推荐）
 
-适合新项目。`os.Args[1]` 为 `install/uninstall/start/stop/restart` 时执行控制动作，否则以前台/服务身份运行。`RunFunc` 返回后进程会退出，不再空等信号。
+适合新项目。仅当 `os.Args[1]`（或 `--service` / `--service=`）是合法控制动作时才拦截；`--config` 等业务参数会落到 Run。`RunFunc` 返回后进程会退出，不再空等信号。
 
 ```go
 package main
@@ -39,6 +41,7 @@ import (
 
 func main() {
     err := service.Run(func(ctx context.Context) error {
+        _ = service.Ready()
         <-ctx.Done()
         return nil
     },
@@ -48,6 +51,7 @@ func main() {
         service.WithAfter("network.target"),
         service.WithRequire("postgresql"),
         service.WithRestart("on-failure"),
+        service.WithNotify(true),
     )
     if err != nil {
         log.Fatal(err)

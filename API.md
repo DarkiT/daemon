@@ -14,8 +14,14 @@ func NewConfig(opts ...ConfigOption) (*Config, error)
 // NewService 接受 Interface、Runner 或 func(context.Context) error。
 func NewService(impl any, c *Config) (Service, error)
 
-// Execute 无参时 Run，否则 Control(args[0])。
+// Execute 仅当首参（或 --service/--service=）是合法控制动作时 Control，否则 Run。
 func Execute(s Service, args ...string) error
+
+// Ready 通知服务管理器业务已就绪（systemd READY=1；Windows 解除 StartPending）。
+func Ready() error
+
+// Reinstall 覆盖已有服务配置；嵌入 *Config 时临时打开 Force 后 Install。
+func Reinstall(s Service) error
 
 func After(name string) Dependency
 func Before(name string) Dependency
@@ -24,6 +30,7 @@ func Want(name string) Dependency
 ```
 
 `Config.Name` 不能为空、不能含空格或 `/` `\`；`Timeout` 不能为负。`Status.String()` 返回 `running` / `stopped` / `unknown`。
+`Control` 动作含 `install/uninstall/reinstall/start/stop/restart/status`。默认 `Install` 遇已存在配置返回 `ErrAlreadyInstalled`；`WithForce(true)` 或 `reinstall` 覆盖。`WithNotify(true)` 启用就绪通知。
 
 ## 1. StructuredDeps API
 

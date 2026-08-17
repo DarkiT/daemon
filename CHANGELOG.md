@@ -10,16 +10,25 @@
 - [跨平台] 统一入口：`Run`、`Execute`、`NewService`（接受 Interface、Runner 或 `func(ctx) error`）。
 - [跨平台] `Config.Validate` 校验服务名（禁止空格与路径分隔符）与负超时；`Status.String` 输出稳定状态名。
 - [跨平台] 补齐 Option 导出常量（`OptionUserService`、`OptionKeepAlive`、`OptionPIDFile` 等），避免手写字符串键。
+- [跨平台] `Control` / `Execute` 支持 `status`、`reinstall`；`Reinstall` 覆盖已有配置而不先卸载。
+- [跨平台] `Config.Force` / `WithForce` / `OptionForceInstall`：幂等升级覆盖 unit/脚本；Windows 走 `UpdateConfig` 保留 SCM 状态。
+- [跨平台] 安装前创建工作/日志/PID 目录，并在安全路径上 chown 给 `UserName`（不 chown `/var/log` 等系统目录）。
+- [跨平台] 系统级安装/卸载权限预检，失败返回可 `errors.Is` 的 `ErrPermission`。
+- [Linux][Windows] `WithNotify` / `service.Ready()`：systemd `Type=notify` + `sd_notify READY=1`；Windows 在 notify 模式下等就绪再报 Running。
 
 ### Changed
 
 - [跨平台] 平台 `Run()` 抽到 `runService`：`ServiceRunner` 的 `RunFunc` 返回后进程随即 Stop 退出，不再空等 SIGTERM。
 - [跨平台] `KeyValue` 的 int/string 读取接受整数、JSON `float64` 与 `time.Duration`，避免 `RestartSec: 3` 被静默忽略。
+- [跨平台] `Execute` 只拦截合法控制动作或 `--service`/`--service=`，不再把 `--config` 等业务参数当成 Control。
 - [Windows] 非法 `StartType` 回落到 Automatic，不再写入 `SERVICE_BOOT_START`。
 
 ### Fixed
 
 - [跨平台] `Control` 对 nil Service 与未知动作返回可 `errors.Is` 的哨兵错误。
+- [跨平台] 覆盖安装失败时不再删除已有 unit/脚本，仅回滚本次新建文件。
+- [Linux] systemd/OpenRC/SysV/Upstart 模板用 `kv`/`oneline` 保证每条指令独占一行，并压扁字段内换行，避免 `Type=notifyExecStart=` 这类粘连。
+- [Linux] e2e 在 ubuntu/debian SysV、alpine OpenRC 上真实 start/status/stop；systemd 路径按生成 unit 拉起进程并校验 `READY=1`。
 
 ## [2.0.0] - 2025-12-09
 

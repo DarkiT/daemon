@@ -56,6 +56,7 @@ type Config struct {
     EnvVars           map[string]string
     Timeout           TimeoutConfig   // {Start, Stop, Restart time.Duration}
     AllowSudoFallback bool            // sysv 无 start-stop-daemon 时允许 su/sudo 降权
+    Force             bool            // Install 覆盖已有配置（幂等升级）
 }
 ```
 
@@ -64,20 +65,24 @@ type Config struct {
 ## 控制与状态
 
 ```go
-func Control(s Service, action string) error // install/uninstall/start/stop/restart
-func ValidControlActions() []string          // 支持的动作列表（本仓库新增）
-func IsValidControlAction(action string) bool // 校验动作（本仓库新增）
+func Control(s Service, action string) error // 含 status / reinstall
+func ValidControlActions() []string
+func IsValidControlAction(action string) bool
+func Reinstall(s Service) error
+func Ready() error
 
 // 动作常量
-ControlActionInstall/Uninstall/Start/Stop/Restart
+ControlActionInstall/Uninstall/Reinstall/Start/Stop/Restart/Status
 
 // 状态
 type Status int
 StatusRunning / StatusStopped / StatusUnknown
 var ErrNotInstalled // Status 在未安装时返回
+var ErrAlreadyInstalled // Install 且未 Force
+var ErrPermission       // 系统级安装/卸载权限不足
 ```
 
-`Status()` 独立于 `Control`；`Control` 只做 5 个变更动作。
+`Execute` 只拦截合法控制动作或 `--service`/`--service=`。`WithForce` / `reinstall` 覆盖已有配置；`WithNotify` + `Ready()` 发送就绪通知。
 
 ## 依赖
 

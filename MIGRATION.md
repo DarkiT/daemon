@@ -9,6 +9,9 @@
 - Windows 停止超时：`Stop` 超时统一由 `Config.Timeout.Stop` 控制，默认 20s；超时将立即报错（`service stop timeout after ...`），不再静默等待注册表的 `WaitToKillServiceTimeout`。若旧版本依赖更长的关闭时间，需要显式设置。
 - 服务名校验：`Config.Name` 不能含空格、`/`、`\` 或控制字符；负的 `Timeout` 会在 `New` / `NewConfig` 时报错。展示名请用 `DisplayName`。
 - 推荐入口：新代码可用 `service.Run(fn, WithName(...))` 或 `NewService` + `Execute`，旧的 `New` / `Control` / 结构体字面量仍然有效。
+- `Execute` / `Run` 不再把任意 `os.Args[1]` 当成控制动作：`--config` 等业务参数会进入 `Run`。需要显式控制时用 `install/status/reinstall` 或 `--service=start`。
+- 默认 `Install` 仍拒绝覆盖。升级请用 `reinstall`、`WithForce(true)` 或 `Config.Force`，不要先 `uninstall`（会丢掉 enable 状态）。
+- systemd 就绪：`WithNotify(true)` 后在业务就绪处调用 `service.Ready()`，unit 会带 `Type=notify`。
 
 ### Dependencies → StructuredDeps 迁移示例
 

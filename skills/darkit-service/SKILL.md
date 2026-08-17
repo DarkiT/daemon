@@ -27,7 +27,7 @@ macOS 的 **launchd**、Windows 的 **服务控制管理器(SCM)**，以及 Free
 
 ## 快速上手
 
-优先用 `Run` + 函数式选项。`os.Args[1]` 为控制动作时执行 install/start/stop，否则以前台/服务身份运行：
+优先用 `Run` + 函数式选项。仅当首参是合法控制动作（或 `--service`）时拦截；业务 flag 会落到 Run：
 
 ```go
 func main() {
@@ -40,6 +40,7 @@ func main() {
         service.WithAfter("network.target"),
         service.WithRequire("postgresql"),
         service.WithRestart("on-failure"),
+        service.WithNotify(true),
     )
     if err != nil { log.Fatal(err) }
 }
@@ -72,14 +73,15 @@ func main() {
 ## CLI 控制
 
 ```go
-service.Execute(s, os.Args[1:]...) // 无参 → Run；否则 Control
-service.Control(s, "install")      // install / uninstall / start / stop / restart
+service.Execute(s, os.Args[1:]...) // 合法动作 → Control；否则 Run
+service.Control(s, "install")      // install / uninstall / reinstall / start / stop / restart / status
 _ = service.ValidControlActions()
 _ = service.IsValidControlAction(os.Args[1])
 status, _ := s.Status() // status.String() → running|stopped|unknown
+_ = service.Ready()     // systemd Type=notify / Windows 延迟 Running
 ```
 
-`Control` 覆盖五个动作；`Status()` 单独查询。安装需要相应权限（Linux/macOS 通常要 root）。
+`Control` 覆盖七个动作。默认 `Install` 拒绝覆盖；`WithForce(true)` 或 `reinstall` 用于升级。系统级安装需 root / Administrator，否则 `ErrPermission`。
 
 ## Config 常用字段
 
@@ -95,6 +97,7 @@ status, _ := s.Status() // status.String() → running|stopped|unknown
 | `EnvVars` | 注入的环境变量 |
 | `Timeout` | `TimeoutConfig{Start, Stop, Restart}`，映射到各平台超时指令 |
 | `AllowSudoFallback` | sysv 无 start-stop-daemon 时是否允许 su/sudo 降权回退 |
+| `Force` | `Install` 覆盖已有配置，用于幂等升级 |
 | `Option` | `KeyValue`，平台相关高级选项（见下） |
 
 ## 依赖：StructuredDeps（跨平台）
@@ -117,6 +120,7 @@ launchd 不支持依赖排序，会生成实验性软等待脚本轮询并对 be
 
 **launchd（字符串键）**：`"KeepAlive"`、`"RunAtLoad"`、`"SessionCreate"`、`"ExitTimeOut"`。
 
+**通用（导出常量）**：`OptionForceInstall`（覆盖安装）、`OptionNotify`（就绪通知）、`OptionType`（systemd Type）。
 **通用（字符串键）**：`"LogOutput"`、`"LogDirectory"`、`"PIDFile"`。
 
 ```go
