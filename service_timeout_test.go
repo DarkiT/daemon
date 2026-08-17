@@ -39,6 +39,7 @@ func renderSystemdUnit(t *testing.T, cfg *Config) string {
 		ExecStopPost          []string
 		OnFailureUnit         string
 		WantedBy              string
+		Type                  string
 	}{
 		Config:                cfg,
 		Path:                  "/usr/bin/app",
@@ -63,6 +64,7 @@ func renderSystemdUnit(t *testing.T, cfg *Config) string {
 		ExecStopPost:          optionStringSlice(cfg.Option, optionExecStopPost),
 		OnFailureUnit:         strings.Join(optionStringSlice(cfg.Option, optionOnFailureUnit), " "),
 		WantedBy:              "multi-user.target",
+		Type:                  cfg.systemdType(),
 	}
 
 	var buf bytes.Buffer
@@ -233,4 +235,49 @@ func TestSystemdRestartOptions(t *testing.T) {
 			assertNotContains(t, content, tc.wantExclude)
 		})
 	}
+}
+
+func TestSystemdNotifyType(t *testing.T) {
+	content := renderSystemdUnit(t, &Config{
+		Name: "notify-svc",
+		Option: KeyValue{
+			OptionNotify: true,
+		},
+	})
+	if !strings.Contains(content, "Type=notify\n") {
+		t.Fatalf("expected Type=notify on its own line, got:\n%s", content)
+	}
+	if strings.Contains(content, "Type=notifyExecStart") {
+		t.Fatalf("Type=notify glued to ExecStart:\n%s", content)
+	}
+	assertUnitKeysOnOwnLines(t, content)
+}
+
+func TestSystemdNotifyTypeWithHooksStaysLineBroken(t *testing.T) {
+	content := renderSystemdUnit(t, &Config{
+		Name:        "notify-svc",
+		Description: "demo\nInjected=1",
+		UserName:    "svc",
+		Option: KeyValue{
+			OptionNotify:       true,
+			OptionExecStartPre: []string{"/opt/pre.sh"},
+			OptionRestart:      "on-failure",
+			optionKillMode:     "mixed",
+		},
+	})
+	for _, forbidden := range []string{
+		"Type=notifyExecStartPre",
+		"Type=notifyExecStart=",
+		"ExecStartPre=/opt/pre.shExecStart=",
+		"Restart=on-failureKillMode",
+		"Description=demo\nInjected=1",
+	} {
+		if strings.Contains(content, forbidden) {
+			t.Fatalf("glued or leaked newline %q in:\n%s", forbidden, content)
+		}
+	}
+	if !strings.Contains(content, "Description=demo Injected=1") {
+		t.Fatalf("description should flatten to one line, got:\n%s", content)
+	}
+	assertUnitKeysOnOwnLines(t, content)
 }

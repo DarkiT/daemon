@@ -120,6 +120,14 @@ func TestSysvInstallAndStatus(t *testing.T) {
 	system = savedSystem
 	_, _ = svc.SystemLogger(nil) // may return error depending on syslog availability
 
+	if err := svc.Install(); !errors.Is(err, ErrAlreadyInstalled) {
+		t.Fatalf("second install without Force: %v", err)
+	}
+	svc.Force = true
+	if err := svc.Install(); err != nil {
+		t.Fatalf("force install: %v", err)
+	}
+
 	if err := svc.Uninstall(); err != nil {
 		t.Fatalf("Uninstall err: %v", err)
 	}

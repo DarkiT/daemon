@@ -67,6 +67,17 @@ func TestGetTemplateFunctions(t *testing.T) {
 	if join([]string{"a", "b", "a"}, " ") != "a b a" {
 		t.Fatalf("join function failed")
 	}
+
+	kv := fns["kv"].(func(string, string) string)
+	if kv("After", "network.target") != "After=network.target\n" {
+		t.Fatalf("kv should end with newline, got %q", kv("After", "network.target"))
+	}
+	if got := kv("Type", "notify\nmore"); got != "Type=notify more\n" {
+		t.Fatalf("kv should flatten value newlines, got %q", got)
+	}
+	if kv("", "x") != "" || kv("Type", "") != "" || kv("Type", "  ") != "" {
+		t.Fatal("kv should skip empty key or value")
+	}
 }
 
 func TestUpstartTemplateEnvAndSu(t *testing.T) {
@@ -419,6 +430,7 @@ func TestSystemdTemplateStructuredDeps(t *testing.T) {
 		ExecStopPost          []string
 		OnFailureUnit         string
 		WantedBy              string
+		Type                  string
 	}{
 		Config: &Config{
 			Name:        "svc",
@@ -501,6 +513,7 @@ func TestSystemdTemplateStructuredDeps(t *testing.T) {
 	if strings.Count(content, "After=network.target") != 1 {
 		t.Fatalf("duplicated After entry in template: %s", content)
 	}
+	assertUnitKeysOnOwnLines(t, content)
 }
 
 func TestSystemdTemplateHooksAndOnFailure(t *testing.T) {
@@ -528,6 +541,7 @@ func TestSystemdTemplateHooksAndOnFailure(t *testing.T) {
 		ExecStopPost          []string
 		OnFailureUnit         string
 		WantedBy              string
+		Type                  string
 	}{
 		Config: &Config{
 			Name:        "svc",
@@ -597,5 +611,41 @@ func TestSystemdTemplateHooksAndOnFailure(t *testing.T) {
 
 	if strings.Index(content, "ExecStartPre=-/opt/pre-a.sh") > strings.Index(content, "ExecStart=/opt/demo") {
 		t.Fatalf("ExecStartPre should appear before ExecStart: %s", content)
+	}
+	assertUnitKeysOnOwnLines(t, content)
+}
+
+func assertUnitKeysOnOwnLines(t *testing.T, content string) {
+	t.Helper()
+	keys := []string{
+		"Description", "ConditionFileIsExecutable", "After", "Before", "Requires", "Wants",
+		"OnFailure", "StartLimitIntervalSec", "StartLimitBurst",
+		"Type", "ExecStartPre", "ExecStart", "ExecStartPost", "RootDirectory",
+		"WorkingDirectory", "User", "PIDFile", "StandardOutput", "StandardError",
+		"LimitNOFILE", "Restart", "SuccessExitStatus", "RestartSec",
+		"EnvironmentFile", "KillMode", "KillSignal", "TimeoutStopSec", "TimeoutStartSec",
+		"ExecStopPost", "WantedBy",
+	}
+	for _, key := range keys {
+		needle := key + "="
+		from := 0
+		for {
+			i := strings.Index(content[from:], needle)
+			if i < 0 {
+				break
+			}
+			abs := from + i
+			if abs > 0 && content[abs-1] != '\n' {
+				lineStart := strings.LastIndex(content[:abs], "\n") + 1
+				line := content[lineStart:]
+				if nl := strings.IndexByte(line, '\n'); nl >= 0 {
+					line = line[:nl]
+				}
+				if !strings.HasPrefix(strings.TrimSpace(line), "#") {
+					t.Fatalf("%s= is not at start of a line (offset %d):\n%s", key, abs, content)
+				}
+			}
+			from = abs + len(needle)
+		}
 	}
 }

@@ -43,6 +43,8 @@ func TestNewConfigAndOptions(t *testing.T) {
 		WithOnFailureUnit("alert@%n.service"),
 		WithOnFailure("restart"),
 		WithOnFailureDelay(5*time.Second),
+		WithForce(true),
+		WithNotify(true),
 		WithOptions(KeyValue{OptionPrefix: "app"}),
 		nil,
 	)
@@ -64,6 +66,9 @@ func TestNewConfigAndOptions(t *testing.T) {
 	}
 	if cfg.Option.int(OptionStartLimitBurst, 0) != 3 {
 		t.Fatalf("StartLimitBurst not set")
+	}
+	if !cfg.Force || !cfg.notifyEnabled() || cfg.systemdType() != "notify" {
+		t.Fatalf("Force/Notify not applied: force=%v type=%q", cfg.Force, cfg.systemdType())
 	}
 }
 

@@ -38,6 +38,7 @@ func renderSystemdLifecycle(t *testing.T, cfg *Config) string {
 		ExecStopPost          []string
 		OnFailureUnit         string
 		WantedBy              string
+		Type                  string
 	}{
 		Config:                cfg,
 		Path:                  "/opt/bin/app",
@@ -61,6 +62,7 @@ func renderSystemdLifecycle(t *testing.T, cfg *Config) string {
 		ExecStartPost:         optionStringSlice(cfg.Option, optionExecStartPost),
 		ExecStopPost:          optionStringSlice(cfg.Option, optionExecStopPost),
 		OnFailureUnit:         strings.Join(optionStringSlice(cfg.Option, optionOnFailureUnit), " "),
+		Type:                  cfg.systemdType(),
 	}
 
 	var buf bytes.Buffer
