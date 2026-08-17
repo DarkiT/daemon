@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 在 SysV / OpenRC / systemd 检测路径下对 example/run 做真实安装实测。
+# 在 SysV / OpenRC / systemd 发行版容器里对 example/run 做真实安装、生成配置与启停控制。
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -11,14 +11,26 @@ rm -rf "$BIN_DIR"
 mkdir -p "$OUT"
 trap 'rm -rf "$BIN_DIR"' EXIT
 
-echo "==> 静态编译 example/run"
+echo "==> 静态编译 example/run 与 systemd 控制桩"
 CGO_ENABLED=0 go build -trimpath -o "$BIN" "$ROOT/example/run"
+CGO_ENABLED=0 go build -trimpath -o "$BIN_DIR/systemctl" "$HERE/systemctl_stub.go"
 
 assert_file_contains() {
 	local file="$1"
 	local needle="$2"
 	if ! grep -q -- "$needle" "$file"; then
 		echo "FAIL: $file 缺少: $needle" >&2
+		echo "----- $file -----" >&2
+		cat "$file" >&2
+		return 1
+	fi
+}
+
+assert_own_line() {
+	local file="$1"
+	local needle="$2"
+	if ! grep -q -- "^${needle}$" "$file"; then
+		echo "FAIL: $file 缺少独立行: $needle" >&2
 		echo "----- $file -----" >&2
 		cat "$file" >&2
 		return 1
@@ -54,55 +66,46 @@ func main() {
 	<-ch
 }
 EOF
-
-cat >"$BIN_DIR/fake_systemctl.go" <<'EOF'
-package main
-
-import (
-	"fmt"
-	"os"
-	"strings"
-)
-
-func main() {
-	line := strings.Join(os.Args[1:], " ")
-	f, err := os.OpenFile("/tmp/systemctl.log", os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
-	if err == nil {
-		_, _ = fmt.Fprintln(f, line)
-		_ = f.Close()
-	}
-	os.Exit(0)
-}
-EOF
-
 CGO_ENABLED=0 go build -o "$BIN_DIR/systemd" "$BIN_DIR/fake_systemd.go"
-CGO_ENABLED=0 go build -o "$BIN_DIR/systemctl" "$BIN_DIR/fake_systemctl.go"
 
 echo "==> 拉取发行版镜像"
 docker pull --quiet alpine:3.20
 docker pull --quiet ubuntu:22.04
+docker pull --quiet debian:12
 
-echo "==> [sysv] ubuntu:22.04 安装 / 检查 / 卸载"
-docker run --rm --network=host \
-	-v "$BIN_DIR:/opt/e2e:ro" \
-	-v "$OUT:/out" \
-	-v "$HERE/sysv.sh:/tmp/sysv.sh:ro" \
-	ubuntu:22.04 bash /tmp/sysv.sh
-assert_file_contains "$OUT/sysv.init" "network.target"
-echo "----- sysv init 片段 -----"
-head -n 25 "$OUT/sysv.init"
+run_sysv() {
+	local image="$1"
+	local tag="$2"
+	echo "==> [sysv] $image 安装 / 生成脚本 / start-status-stop / 卸载"
+	docker run --rm --network=host \
+		-v "$BIN_DIR:/opt/e2e:ro" \
+		-v "$OUT:/out" \
+		-v "$HERE/sysv.sh:/tmp/sysv.sh:ro" \
+		"$image" bash /tmp/sysv.sh
+	assert_file_contains "$OUT/sysv.init" "network.target"
+	assert_file_contains "$OUT/sysv.init" "Should-Start: network.target"
+	assert_file_contains "$OUT/sysv.run.log" "running on linux-systemv"
+	cp "$OUT/sysv.init" "$OUT/sysv.${tag}.init"
+	echo "----- sysv ($image) init 片段 -----"
+	head -n 25 "$OUT/sysv.init"
+}
 
-echo "==> [openrc] alpine:3.20 + openrc 安装 / 检查 / 卸载"
+run_sysv ubuntu:22.04 ubuntu
+run_sysv debian:12 debian
+
+echo "==> [openrc] alpine:3.20 安装 / 生成脚本 / start-status-stop / 卸载"
 docker run --rm --network=host \
 	-v "$BIN_DIR:/opt/e2e:ro" \
 	-v "$OUT:/out" \
 	-v "$HERE/openrc.sh:/tmp/openrc.sh:ro" \
 	alpine:3.20 sh /tmp/openrc.sh
 assert_file_contains "$OUT/openrc.init" "network.target"
+assert_own_line "$OUT/openrc.init" "    use network.target"
+assert_file_contains "$OUT/openrc.run.log" "running on linux-openrc"
 echo "----- openrc init 片段 -----"
 head -n 40 "$OUT/openrc.init"
 
-echo "==> [systemd] ubuntu:22.04 走真实 Detect+Install 路径"
+echo "==> [systemd] ubuntu:22.04 Detect+Install，并按 unit 真正启停"
 cid="$(docker run -d --network=host --entrypoint /opt/e2e/systemd \
 	-v "$BIN_DIR:/opt/e2e:ro" \
 	-v "$OUT:/out" \
@@ -125,22 +128,26 @@ done
 
 docker exec -e PATH=/opt/e2e:/usr/sbin:/usr/bin:/sbin:/bin "$cid" bash /tmp/systemd.sh
 
-assert_file_contains "$OUT/systemd.unit" "After=network.target"
-assert_file_contains "$OUT/systemd.unit" "Restart=on-failure"
-assert_file_contains "$OUT/systemd.unit" "RestartSec=3"
-assert_file_contains "$OUT/systemd.unit" "WantedBy=multi-user.target"
+assert_own_line "$OUT/systemd.unit" "After=network.target"
+assert_own_line "$OUT/systemd.unit" "Restart=on-failure"
+assert_own_line "$OUT/systemd.unit" "RestartSec=3"
+assert_own_line "$OUT/systemd.unit" "Type=notify"
+assert_own_line "$OUT/systemd.unit" "WantedBy=multi-user.target"
 assert_file_contains "$OUT/systemd.unit" "/opt/e2e/e2e"
+assert_file_contains "$OUT/systemd.notify" "READY=1"
 assert_file_contains "$OUT/systemctl.log" "enable"
 assert_file_contains "$OUT/systemctl.log" "daemon-reload"
 assert_file_contains "$OUT/systemctl.log" "start"
 assert_file_contains "$OUT/systemctl.log" "stop"
-assert_file_contains "$OUT/systemctl.log" "disable"
+assert_file_contains "$OUT/systemctl.log" "is-active"
 echo "----- systemd unit -----"
 cat "$OUT/systemd.unit"
+echo "----- systemd notify -----"
+cat "$OUT/systemd.notify"
 echo "----- systemctl 调用 -----"
 cat "$OUT/systemctl.log"
 
 cleanup_sd
 trap 'rm -rf "$BIN_DIR"' EXIT
 
-echo "==> 全部发行版实测通过"
+echo "==> 全部发行版真实启停实测通过"

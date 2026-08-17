@@ -2,8 +2,10 @@
 //
 //	go run .                  # 前台运行，Ctrl+C 退出
 //	sudo go run . install     # 安装为系统服务
+//	sudo go run . status
 //	sudo go run . start
 //	sudo go run . stop
+//	sudo go run . reinstall   # 覆盖升级已有 unit
 //	sudo go run . uninstall
 package main
 
@@ -17,6 +19,9 @@ import (
 
 func main() {
 	err := service.Run(func(ctx context.Context) error {
+		if err := service.Ready(); err != nil {
+			return err
+		}
 		ticker := time.NewTicker(2 * time.Second)
 		defer ticker.Stop()
 		for {
@@ -34,6 +39,7 @@ func main() {
 		service.WithAfter("network.target"),
 		service.WithRestart("on-failure"),
 		service.WithRestartSec(3*time.Second),
+		service.WithNotify(true),
 	)
 	if err != nil {
 		log.Fatal(err)

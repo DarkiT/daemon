@@ -40,6 +40,7 @@ func TestRunExampleCompiles(t *testing.T) {
 		service.WithName("GoServiceExampleRun"),
 		service.WithAfter("network.target"),
 		service.WithRestart("on-failure"),
+		service.WithNotify(true),
 	)
 	if err != nil {
 		t.Fatalf("NewConfig: %v", err)
