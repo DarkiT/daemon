@@ -18,6 +18,16 @@
 
 - 暂无。
 
+## [1.3.1] - 2026-12-05
+
+自 [v1.3.0](#130---2026-08-17) 以来的修复版本。
+
+### Fixed
+
+- [OpenBSD] build tag 增加 `openbsd`，修复 `defaultLogDirectory` 未定义导致的交叉编译失败；补齐基于 `rc.d(8)` / `rcctl(8)` 的服务实现与 rc.d 脚本模板。
+- [OpenRC] 服务脚本模板支持 `WorkingDirectory`，生成 `directory=` 指令，Alpine 下服务进程的工作目录不再依赖未显式指定的默认值。
+- [OpenRC] 加固工作目录模板的空值处理：纯换行/纯空白路径不再生成无效 `directory=" "` 指令，值经 `oneline|trim|shquote` 处理以避免脚本注入。
+
 ## [1.3.0] - 2026-08-17
 
 自 [v1.2.4](#124---2025-07-14) 以来的全部未发布改动。含新公开 API（次版本），以及曾被误写入 `[2.0.0]` 的 StructuredDeps / Timeout / 钩子等工作。
