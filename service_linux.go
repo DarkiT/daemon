@@ -246,6 +246,7 @@ func getTemplateFunctions() map[string]interface{} {
 			return strings.ReplaceAll(s, " ", `\x20`)
 		},
 		"shquote": shellQuote,
+		"trim":    strings.TrimSpace,
 		"shcmd": func(path string, args []string) string {
 			return shellCommand(path, args)
 		},

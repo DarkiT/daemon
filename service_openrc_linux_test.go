@@ -5,6 +5,7 @@ package service
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -252,6 +253,8 @@ func TestOpenRCWorkingDirectory(t *testing.T) {
 		{"spaces", "/opt/slink data", "directory=" + shellEscape("/opt/slink data"), false},
 		{"shell meta", "/opt/$HOME/`whoami`", "directory=" + shellEscape("/opt/$HOME/`whoami`"), false},
 		{"newline injection", "/opt/slink\nexec echo pwned", "directory=" + shellEscape(templateOneline("/opt/slink\nexec echo pwned")), false},
+		{"newline only", "\n", "", true},
+		{"padded path", "  /opt/slink  \n", "directory=" + shellEscape("/opt/slink"), false},
 		{"empty", "", "", true},
 	}
 	for i, tc := range cases {
@@ -277,6 +280,16 @@ func TestOpenRCWorkingDirectory(t *testing.T) {
 				t.Fatalf("read conf: %v", err)
 			}
 			got := string(data)
+			// 空变量不能把指令粘到同一行：command= 行后必须是换行或另一条指令。
+			for _, line := range strings.Split(got, "\n") {
+				if strings.HasPrefix(line, "command=") && strings.Contains(line, "directory=") {
+					t.Fatalf("directive glued onto command line: %q\nscript:\n%s", line, got)
+				}
+			}
+			// shell 语法校验：缺换行会让后续指令被吞进上一条赋值。
+			if out, err := exec.Command("sh", "-n", conf).CombinedOutput(); err != nil {
+				t.Fatalf("generated script failed sh -n: %v\n%s\nscript:\n%s", err, out, got)
+			}
 			if tc.absent {
 				if strings.Contains(got, "directory=") {
 					t.Fatalf("unexpected directory directive:\n%s", got)
