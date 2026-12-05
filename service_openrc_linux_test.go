@@ -76,6 +76,7 @@ func TestIsOpenRC(t *testing.T) {
 }
 
 func TestOpenRCInstallStatusLifecycle(t *testing.T) {
+	mockRootInstall(t)
 	tmp := t.TempDir()
 	binDir := filepath.Join(tmp, "bin")
 	_ = os.MkdirAll(binDir, 0o755)
@@ -232,6 +233,7 @@ func TestOpenRCInstallUninstallErrors(t *testing.T) {
 }
 
 func TestOpenRCWorkingDirectory(t *testing.T) {
+	mockRootInstall(t)
 	tmp := t.TempDir()
 	binDir := filepath.Join(tmp, "bin")
 	_ = os.MkdirAll(binDir, 0o755)

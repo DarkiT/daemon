@@ -30,6 +30,7 @@ func TestIsRCS(t *testing.T) {
 }
 
 func TestRCSLifecycle(t *testing.T) {
+	mockRootInstall(t)
 	tmp := t.TempDir()
 	rcsEtcDir = tmp
 	defer func() { rcsEtcDir = "/etc" }()

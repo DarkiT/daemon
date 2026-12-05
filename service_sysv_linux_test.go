@@ -48,6 +48,7 @@ func TestSysvUserServiceRejected(t *testing.T) {
 }
 
 func TestSysvInstallAndStatus(t *testing.T) {
+	mockRootInstall(t)
 	tmp := t.TempDir()
 	logDir := filepath.Join(tmp, "logs")
 	binDir := filepath.Join(tmp, "bin")

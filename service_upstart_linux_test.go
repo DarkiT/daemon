@@ -63,6 +63,7 @@ func TestIsUpstart(t *testing.T) {
 }
 
 func TestUpstartInstallAndStatus(t *testing.T) {
+	mockRootInstall(t)
 	tmp := t.TempDir()
 	binDir := filepath.Join(tmp, "bin")
 	if err := os.MkdirAll(binDir, 0o755); err != nil {

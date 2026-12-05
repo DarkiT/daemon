@@ -10,6 +10,7 @@ import (
 )
 
 func TestProcdLifecycle(t *testing.T) {
+	mockRootInstall(t)
 	tmp := t.TempDir()
 	sysvEtcDir = tmp
 	defer func() { sysvEtcDir = "/etc" }()
