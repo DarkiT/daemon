@@ -3,6 +3,7 @@
 package service
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -226,5 +227,65 @@ func TestOpenRCInstallUninstallErrors(t *testing.T) {
 	_ = os.Remove(conf)
 	if err := svc.Uninstall(); err == nil {
 		t.Fatalf("expected uninstall error when file missing")
+	}
+}
+
+func TestOpenRCWorkingDirectory(t *testing.T) {
+	tmp := t.TempDir()
+	binDir := filepath.Join(tmp, "bin")
+	_ = os.MkdirAll(binDir, 0o755)
+	writeRCService(t, binDir, filepath.Join(tmp, "rc-service.log"))
+	writeRCUpdate(t, binDir, filepath.Join(tmp, "rc-update.log"))
+	t.Setenv("PATH", binDir+":"+os.Getenv("PATH"))
+
+	oldEtc := openrcEtcDir
+	openrcEtcDir = tmp
+	t.Cleanup(func() { openrcEtcDir = oldEtc })
+	_ = os.MkdirAll(filepath.Join(tmp, openrcInitDir), 0o755)
+
+	cases := []struct {
+		name    string
+		workDir string
+		want    string
+		absent  bool
+	}{
+		{"spaces", "/opt/slink data", "directory=" + shellEscape("/opt/slink data"), false},
+		{"shell meta", "/opt/$HOME/`whoami`", "directory=" + shellEscape("/opt/$HOME/`whoami`"), false},
+		{"newline injection", "/opt/slink\nexec echo pwned", "directory=" + shellEscape(templateOneline("/opt/slink\nexec echo pwned")), false},
+		{"empty", "", "", true},
+	}
+	for i, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := &Config{
+				Name:             fmt.Sprintf("workdir%d", i),
+				WorkingDirectory: tc.workDir,
+				Option:           KeyValue{optionLogDirectory: filepath.Join(tmp, "logs")},
+			}
+			svc, err := newOpenRCService(&stubInterface{}, "linux-openrc", cfg)
+			if err != nil {
+				t.Fatalf("newOpenRCService err: %v", err)
+			}
+			if err := svc.Install(); err != nil {
+				t.Fatalf("Install err: %v", err)
+			}
+			conf, err := svc.(*openrc).configPath()
+			if err != nil {
+				t.Fatalf("configPath err: %v", err)
+			}
+			data, err := os.ReadFile(conf)
+			if err != nil {
+				t.Fatalf("read conf: %v", err)
+			}
+			got := string(data)
+			if tc.absent {
+				if strings.Contains(got, "directory=") {
+					t.Fatalf("unexpected directory directive:\n%s", got)
+				}
+				return
+			}
+			if !strings.Contains(got, tc.want) {
+				t.Fatalf("want %q in script, got:\n%s", tc.want, got)
+			}
+		})
 	}
 }

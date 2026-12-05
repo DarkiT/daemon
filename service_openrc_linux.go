@@ -231,7 +231,8 @@ supervisor=supervise-daemon
 name="{{.Name | oneline}}"
 description="{{if .Description}}{{.Description | oneline}}{{else}}{{.DisplayName | oneline}}{{end}}"
 command={{.Path|cmdEscape}}
-{{if .Arguments}}
+{{if .WorkingDirectory}}directory={{.WorkingDirectory|oneline|shquote}}
+{{end}}{{if .Arguments}}
 command_args="{{range .Arguments}}{{.}} {{end}}"
 {{end}}
 {{if .UserName}}
