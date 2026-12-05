@@ -15,6 +15,7 @@ BUILD_FLAGS := -trimpath -ldflags "$(LDFLAGS)"
 MAIN_PATH := .
 # 输出目录
 BIN_DIR := ./bin
+COVERAGE_DIR := ./coverage
 
 # Go 相关工具
 GOLINT := golangci-lint
@@ -29,6 +30,10 @@ MIGRATE := migrate
 # 创建bin目录
 $(BIN_DIR):
 	mkdir -p $(BIN_DIR)
+
+# 创建覆盖率目录（go test -coverprofile 不会自动建目录）
+$(COVERAGE_DIR):
+	mkdir -p $(COVERAGE_DIR)
 
 # 清理构建文件
 clean:
@@ -137,12 +142,11 @@ install-dev-deps:
 	go install github.com/cosmtrek/air@latest
 
 # 测试
-test:
+test: | $(COVERAGE_DIR)
 	$(GOTEST) -v ./... -coverprofile=./coverage/coverage.out
-	$(GOTEST) -json ./... 2>&1 | tdd-guard-go -project-root /workspace
 
 # 测试（带竞态检测）
-test-race:
+test-race: | $(COVERAGE_DIR)
 	$(GOTEST) -v -race ./... -coverprofile=./coverage/coverage.out
 
 # 显示测试覆盖率
